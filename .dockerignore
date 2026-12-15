@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+vendor
+tests
+docs
+build
+phpunit.dist.xml
+*.zip
+DEPLOY_*.md
+API_DOCS.md
+writable/logs/*.log
+writable/cache/*
+writable/debugbar/*
+writable/session/ci_session*

@@ -113,7 +113,7 @@ class Cors extends BaseConfig
     {
         parent::__construct();
 
-        $envOrigins = trim((string) env('cors.allowedOrigins', ''));
+        $envOrigins = trim((string) (env('cors.allowedOrigins') ?: env('CORS_ALLOWED_ORIGINS') ?: ''));
         if ($envOrigins !== '') {
             $parsed = array_values(array_filter(array_map('trim', explode(',', $envOrigins))));
             if ($parsed !== []) {

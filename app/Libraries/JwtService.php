@@ -17,7 +17,7 @@ class JwtService
     public function __construct(?string $secret = null, ?int $ttl = null, bool $enforceStrongSecret = false)
     {
         $mustEnforce    = $enforceStrongSecret || (defined('ENVIRONMENT') && ENVIRONMENT === 'production');
-        $resolvedSecret = $secret ?? (string) env('jwt.secret', '');
+        $resolvedSecret = $secret ?? (string) (env('jwt.secret') ?: env('JWT_SECRET') ?: '');
 
         if ($resolvedSecret === '' && ! $mustEnforce) {
             $resolvedSecret = (string) config('Encryption')->key;
@@ -32,7 +32,7 @@ class JwtService
         }
 
         $this->secret = $resolvedSecret;
-        $this->ttl    = $ttl ?? (int) env('jwt.ttl', 86400);
+        $this->ttl    = $ttl ?? (int) (env('jwt.ttl') ?: env('JWT_TTL') ?: 86400);
     }
 
     /**

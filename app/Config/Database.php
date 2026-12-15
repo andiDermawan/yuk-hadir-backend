@@ -199,6 +199,43 @@ class Database extends Config
         // we don't overwrite live data on accident.
         if (ENVIRONMENT === 'testing') {
             $this->defaultGroup = 'tests';
+
+            return;
+        }
+
+        if (env('database.default.hostname') === null && ($host = env('DB_HOST'))) {
+            $this->default['hostname'] = (string) $host;
+        }
+        if (env('database.default.port') === null && ($port = env('DB_PORT'))) {
+            $this->default['port'] = (int) $port;
+        }
+        if (env('database.default.database') === null && ($db = env('DB_NAME') ?? env('DB_DATABASE'))) {
+            $this->default['database'] = (string) $db;
+        }
+        if (env('database.default.username') === null && ($user = env('DB_USERNAME') ?? env('DB_USER'))) {
+            $this->default['username'] = (string) $user;
+        }
+        if (env('database.default.password') === null && ($pass = env('DB_PASSWORD')) !== null) {
+            $this->default['password'] = (string) $pass;
+        }
+
+        if (env('DB_SSL') !== null && filter_var(env('DB_SSL'), FILTER_VALIDATE_BOOLEAN)) {
+            $sslCa = trim((string) env('DB_SSL_CA', ''));
+            if ($sslCa === '' && is_file('/etc/ssl/certs/ca-certificates.crt')) {
+                $sslCa = '/etc/ssl/certs/ca-certificates.crt';
+            }
+
+            $sslConfig = [
+                'ssl_verify' => env('DB_SSL_VERIFY') === null
+                    ? true
+                    : filter_var(env('DB_SSL_VERIFY'), FILTER_VALIDATE_BOOLEAN),
+            ];
+
+            if ($sslCa !== '') {
+                $sslConfig['ssl_ca'] = $sslCa;
+            }
+
+            $this->default['encrypt'] = $sslConfig;
         }
     }
 }

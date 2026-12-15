@@ -106,4 +106,13 @@ class Encryption extends BaseConfig
      * by CI3 Encryption default configuration.
      */
     public string $cipher = 'AES-256-CTR';
+
+    public function __construct()
+    {
+        parent::__construct();
+
+        if ($this->key === '' && ($encKey = trim((string) env('ENCRYPTION_KEY', ''))) !== '') {
+            $this->key = $encKey;
+        }
+    }
 }

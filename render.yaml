@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: yuk-hadir-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: CI_ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      # TLS diakhiri di reverse proxy Render; jangan ubah ke true agar tidak infinite redirect
+      - key: FORCE_HTTPS
+        value: "false"
+      - key: RUN_MIGRATIONS
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_NAME
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: BOOTSTRAP_ADMIN_IDENTIFIER
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_ADMIN_NAME
+        value: "Administrator YUKHADIR!"

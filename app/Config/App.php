@@ -200,4 +200,20 @@ class App extends BaseConfig
      * @see http://www.w3.org/TR/CSP/
      */
     public bool $CSPEnabled = false;
+
+    public function __construct()
+    {
+        parent::__construct();
+
+        if (
+            env('app.baseURL') === null
+            && ($url = trim((string) (env('APP_BASE_URL') ?: env('RENDER_EXTERNAL_URL') ?: ''))) !== ''
+        ) {
+            $this->baseURL = rtrim($url, '/') . '/';
+        }
+
+        if (env('app.forceGlobalSecureRequests') === null && env('FORCE_HTTPS') !== null) {
+            $this->forceGlobalSecureRequests = filter_var(env('FORCE_HTTPS'), FILTER_VALIDATE_BOOLEAN);
+        }
+    }
 }
