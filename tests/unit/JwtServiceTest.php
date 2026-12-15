@@ -50,4 +50,12 @@ final class JwtServiceTest extends CIUnitTestCase
 
         $jwt->decode($tampered);
     }
+
+    public function testEnforceStrongSecretRejectsWeakOrEmptySecret(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('JWT_SECRET_NOT_CONFIGURED');
+
+        new JwtService('short-secret', 3600, true);
+    }
 }

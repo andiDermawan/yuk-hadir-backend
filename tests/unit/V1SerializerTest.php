@@ -142,4 +142,23 @@ final class V1SerializerTest extends CIUnitTestCase
         $this->assertFalse($deleted['has_face_profile']);
         $this->assertFalse($deleted['face_is_locked']);
     }
+
+    public function testNotificationSerialization(): void
+    {
+        $out = V1Serializer::notification([
+            'id'         => 12,
+            'type'       => 'class_started',
+            'title'      => 'Kelas dimulai',
+            'body'       => 'Pemrograman Mobile dibuka.',
+            'is_read'    => 0,
+            'created_at' => '2026-12-15 08:00:00',
+        ]);
+
+        $this->assertSame('12', $out['id']);
+        $this->assertSame('class_started', $out['type']);
+        $this->assertSame('Kelas dimulai', $out['title']);
+        $this->assertSame('Pemrograman Mobile dibuka.', $out['body']);
+        $this->assertFalse($out['is_read']);
+        $this->assertSame('2026-12-15T08:00:00+08:00', $out['created_at']);
+    }
 }

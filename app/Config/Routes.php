@@ -14,30 +14,47 @@ $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (R
         $routes->get('health', 'HealthController::index');
         $routes->get('server-time', 'HealthController::serverTime');
 
-        // Public auth
-        $routes->post('auth/login', 'V1\AuthV1Controller::login');
+        // Public auth (rate-limited against brute-force)
+        $routes->post('auth/login', 'V1\AuthV1Controller::login', ['filter' => 'throttle:login,10,60']);
 
         // Authenticated shared endpoints
         $routes->group('', ['filter' => 'auth'], static function (RouteCollection $routes): void {
             $routes->get('me', 'V1\AuthV1Controller::me');
             $routes->patch('me/settings', 'V1\AuthV1Controller::updateSettings');
-            $routes->post('auth/change-password', 'V1\AuthV1Controller::changePassword');
             $routes->post('auth/logout', 'V1\AuthV1Controller::logout');
             $routes->get('notifications', 'V1\StudentV1Controller::notifications');
+            $routes->patch('notifications/(:num)/read', 'V1\StudentV1Controller::readNotification/$1');
             $routes->get('leaves/(:num)/attachment', 'LeaveController::attachment/$1');
         });
+        $routes->post(
+            'auth/change-password',
+            'V1\AuthV1Controller::changePassword',
+            ['filter' => ['auth', 'throttle:sensitive,20,60']]
+        );
 
         // Student endpoints
         $routes->group('', ['filter' => ['auth', 'role:student']], static function (RouteCollection $routes): void {
             $routes->post('face/enroll', 'V1\AuthV1Controller::enrollFace');
             $routes->post('face/reregister-request', 'V1\AuthV1Controller::requestFaceReregister');
             $routes->get('classes/today', 'V1\StudentV1Controller::todayClasses');
-            $routes->post('sessions/(:num)/challenge', 'V1\StudentV1Controller::requestChallenge/$1');
-            $routes->post('sessions/(:num)/attend', 'V1\StudentV1Controller::attendSession/$1');
             $routes->get('leaves', 'V1\StudentV1Controller::leaves');
-            $routes->post('leaves', 'V1\StudentV1Controller::submitLeave');
             $routes->get('attendance/history', 'V1\StudentV1Controller::history');
         });
+        $routes->post(
+            'sessions/(:num)/challenge',
+            'V1\StudentV1Controller::requestChallenge/$1',
+            ['filter' => ['auth', 'role:student', 'throttle:sensitive,30,60']]
+        );
+        $routes->post(
+            'sessions/(:num)/attend',
+            'V1\StudentV1Controller::attendSession/$1',
+            ['filter' => ['auth', 'role:student', 'throttle:sensitive,30,60']]
+        );
+        $routes->post(
+            'leaves',
+            'V1\StudentV1Controller::submitLeave',
+            ['filter' => ['auth', 'role:student', 'throttle:sensitive,30,60']]
+        );
 
         // Lecturer endpoints
         $routes->group('lecturer', ['filter' => ['auth', 'role:lecturer']], static function (RouteCollection $routes): void {
@@ -62,7 +79,7 @@ $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (R
     $routes->options('(:any)', 'HealthController::options');
 
     // Public auth
-    $routes->post('auth/login', 'AuthController::login');
+    $routes->post('auth/login', 'AuthController::login', ['filter' => 'throttle:login,10,60']);
 
     // Authenticated shared endpoints
     $routes->group('', ['filter' => 'auth'], static function (RouteCollection $routes): void {

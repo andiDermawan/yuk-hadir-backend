@@ -56,7 +56,20 @@ class Exceptions extends BaseConfig
      *
      * @var list<string>
      */
-    public array $sensitiveDataInTrace = [];
+    public array $sensitiveDataInTrace = [
+        'password',
+        'password_hash',
+        'current_password',
+        'new_password',
+        'new_password_confirmation',
+        'embedding',
+        'embedding_vector',
+        'embedding_encrypted',
+        'access_token',
+        'token',
+        'jwt.secret',
+        'encryption.key',
+    ];
 
     /**
      * --------------------------------------------------------------------------

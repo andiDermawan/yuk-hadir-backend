@@ -108,4 +108,17 @@ class Cors extends BaseConfig
          */
         'maxAge' => 7200,
     ];
+
+    public function __construct()
+    {
+        parent::__construct();
+
+        $envOrigins = trim((string) env('cors.allowedOrigins', ''));
+        if ($envOrigins !== '') {
+            $parsed = array_values(array_filter(array_map('trim', explode(',', $envOrigins))));
+            if ($parsed !== []) {
+                $this->default['allowedOrigins'] = $parsed;
+            }
+        }
+    }
 }

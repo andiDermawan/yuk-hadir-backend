@@ -23,9 +23,10 @@ use CodeIgniter\HTTP\ResponseInterface;
 
 class StudentV1Controller extends V1BaseController
 {
-    private const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png'];
-    private const ALLOWED_MIMES      = ['application/pdf', 'image/jpeg', 'image/png'];
-    private const MAX_FILE_BYTES     = 5242880; // 5 MB
+    private const ALLOWED_EXTENSIONS   = ['pdf', 'jpg', 'jpeg', 'png'];
+    private const ALLOWED_MIMES        = ['application/pdf', 'image/jpeg', 'image/png'];
+    private const MAX_FILE_BYTES       = 5242880; // 5 MB
+    private const VALID_LIVENESS_POOL  = ['BLINK', 'SMILE', 'TURN_LEFT', 'TURN_RIGHT', 'NOD'];
 
     public function todayClasses(): ResponseInterface
     {
@@ -228,6 +229,15 @@ class StudentV1Controller extends V1BaseController
         }
 
         $locPayload = is_array($input['location'] ?? null) ? $input['location'] : $input;
+        $isRooted   = filter_var($input['is_rooted'] ?? $locPayload['is_rooted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($isRooted) {
+            return $this->v1Error(
+                'DEVICE_SECURITY_VIOLATION',
+                'Perangkat terdeteksi memiliki akses root/jailbreak. Presensi ditolak.',
+                403
+            );
+        }
+
         $isMockLoc  = filter_var($locPayload['is_mock_location'] ?? false, FILTER_VALIDATE_BOOLEAN);
         if ($isMockLoc) {
             return $this->v1Error(
@@ -275,11 +285,21 @@ class StudentV1Controller extends V1BaseController
         }
 
         $livenessPassed  = filter_var($input['liveness_passed'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $livenessActions = is_array($input['liveness_actions'] ?? null) ? $input['liveness_actions'] : [];
-        if (! $livenessPassed || count($livenessActions) < 2) {
+        $rawActions      = is_array($input['liveness_actions'] ?? null) ? $input['liveness_actions'] : [];
+        $validActions    = [];
+        foreach ($rawActions as $action) {
+            if (! is_string($action)) {
+                continue;
+            }
+            $upper = strtoupper(trim($action));
+            if (in_array($upper, self::VALID_LIVENESS_POOL, true)) {
+                $validActions[$upper] = true;
+            }
+        }
+        if (! $livenessPassed || count($validActions) < 2) {
             return $this->v1Error(
                 'LIVENESS_REQUIRED',
-                'Tantangan liveness belum selesai dilakukan.',
+                'Tantangan liveness (minimal 2 aksi valid) belum selesai dilakukan.',
                 400
             );
         }
@@ -300,28 +320,55 @@ class StudentV1Controller extends V1BaseController
         // Strict 4-status rule: status is 'hadir'; server time computes 'is_late' metadata.
         $isLate         = $nowDb > $session['on_time_deadline_at'] ? 1 : 0;
         $attendanceCode = AttendanceCodeGenerator::generate($now);
+        $db             = db_connect();
+        $recordId       = 0;
 
-        $recordId = (int) $recordModel->insert([
-            'attendance_code'       => $attendanceCode,
-            'session_id'            => $sessionId,
-            'student_id'            => $studentId,
-            'status'                => AttendanceStatus::HADIR,
-            'is_late'               => $isLate,
-            'recorded_at'           => $nowDb,
-            'latitude'              => $lat,
-            'longitude'             => $lng,
-            'distance_meters'       => $geo['distance_meters'],
-            'gps_accuracy_meters'   => $accuracy,
-            'face_similarity_score' => $normSim,
-            'liveness_passed'       => 1,
-            'verification_method'   => 'FACE_BIOMETRIC',
-            'is_manual'             => 0,
-            'note'                  => null,
-            'created_at'            => $nowDb,
-            'updated_at'            => $nowDb,
-        ]);
+        $db->transBegin();
+        try {
+            // Atomically claim the single-use challenge token so concurrent retries cannot reuse it.
+            $db->table('attendance_challenges')
+                ->where('id', (int) $challenge['id'])
+                ->where('used_at', null)
+                ->update(['used_at' => $nowDb]);
 
-        $challengeModel->update((int) $challenge['id'], ['used_at' => $nowDb]);
+            if ($db->affectedRows() === 0) {
+                $db->transRollback();
+                return $this->v1Error(
+                    'CHALLENGE_EXPIRED',
+                    'Token sesi sudah digunakan atau kadaluarsa. Silakan ulangi presensi.',
+                    403
+                );
+            }
+
+            $recordId = (int) $recordModel->insert([
+                'attendance_code'       => $attendanceCode,
+                'session_id'            => $sessionId,
+                'student_id'            => $studentId,
+                'status'                => AttendanceStatus::HADIR,
+                'is_late'               => $isLate,
+                'recorded_at'           => $nowDb,
+                'latitude'              => $lat,
+                'longitude'             => $lng,
+                'distance_meters'       => $geo['distance_meters'],
+                'gps_accuracy_meters'   => $accuracy,
+                'face_similarity_score' => $normSim,
+                'liveness_passed'       => 1,
+                'verification_method'   => 'FACE_BIOMETRIC',
+                'is_manual'             => 0,
+                'note'                  => null,
+                'created_at'            => $nowDb,
+                'updated_at'            => $nowDb,
+            ]);
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            $msg = strtolower($e->getMessage());
+            if (str_contains($msg, 'duplicate') || str_contains($msg, 'unique')) {
+                return $this->v1Error('ALREADY_ATTENDED', 'Kamu sudah melakukan presensi untuk sesi ini.', 409);
+            }
+            throw $e;
+        }
 
         $course = (new CourseModel())->find((int) $session['course_id']);
         (new NotificationModel())->insert([
@@ -334,7 +381,7 @@ class StudentV1Controller extends V1BaseController
             'created_at'   => $nowDb,
         ]);
 
-        $recordRow = db_connect()->table('attendance_records ar')
+        $recordRow = $db->table('attendance_records ar')
             ->select('ar.*, s.meeting_number, c.code AS course_code, c.name AS course_name, l.building_name, l.room_name')
             ->join('attendance_sessions s', 's.id = ar.session_id')
             ->join('courses c', 'c.id = s.course_id')
@@ -470,6 +517,17 @@ class StudentV1Controller extends V1BaseController
             return $this->v1Error('FORBIDDEN', 'Anda tidak terdaftar pada mata kuliah ini.', 403);
         }
 
+        $leaveModel = new LeaveRequestModel();
+        $duplicate  = $leaveModel
+            ->where('student_id', $studentId)
+            ->where('session_id', $sessionId)
+            ->whereIn('status', ['pending', 'approved'])
+            ->first();
+
+        if ($duplicate) {
+            return $this->v1Error('DUPLICATE_LEAVE_REQUEST', 'Pengajuan surat untuk sesi ini sudah ada.', 409);
+        }
+
         $file = $this->request->getFile('attachment');
         if ($file === null || $file->getError() === UPLOAD_ERR_NO_FILE) {
             return $this->v1Error('INVALID_ATTACHMENT', 'Lampiran surat (PDF/JPG/PNG, maks 5 MB) wajib diunggah.', 400);
@@ -500,7 +558,6 @@ class StudentV1Controller extends V1BaseController
         $file->move($uploadDir, $newName);
 
         $nowDb      = ServerTime::toDb();
-        $leaveModel = new LeaveRequestModel();
         $leaveId    = (int) $leaveModel->insert([
             'student_id'               => $studentId,
             'session_id'               => $sessionId,
@@ -550,19 +607,33 @@ class StudentV1Controller extends V1BaseController
         $rows   = (new NotificationModel())
             ->where('user_id', $userId)
             ->orderBy('created_at', 'DESC')
-            ->findAll(30);
+            ->findAll(50);
 
-        $items = array_map(static function (array $row): array {
-            return [
-                'id'         => (string) $row['id'],
-                'type'       => (string) $row['type'],
-                'title'      => (string) $row['title'],
-                'body'       => (string) $row['body'],
-                'is_read'    => (bool) ($row['is_read'] ?? 0),
-                'created_at' => (string) V1Serializer::iso((string) $row['created_at']),
-            ];
-        }, $rows);
+        $items = array_map(
+            static fn (array $row): array => V1Serializer::notification($row),
+            $rows
+        );
 
         return $this->v1Ok(['notifications' => $items]);
+    }
+
+    public function readNotification(int $notificationId): ResponseInterface
+    {
+        $notifModel = new NotificationModel();
+        $notif      = $notifModel
+            ->where('id', $notificationId)
+            ->where('user_id', $this->currentUserId())
+            ->first();
+
+        if (! $notif) {
+            return $this->v1Error('NOT_FOUND', 'Notifikasi tidak ditemukan.', 404);
+        }
+
+        $notifModel->update($notificationId, ['is_read' => 1]);
+
+        return $this->v1Ok([
+            'id'      => (string) $notificationId,
+            'is_read' => true,
+        ]);
     }
 }

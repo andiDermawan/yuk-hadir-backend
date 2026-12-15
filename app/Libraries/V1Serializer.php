@@ -279,4 +279,20 @@ class V1Serializer
                 : null,
         ];
     }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    public static function notification(array $row): array
+    {
+        return [
+            'id'         => (string) $row['id'],
+            'type'       => (string) ($row['type'] ?? 'info'),
+            'title'      => (string) ($row['title'] ?? 'Notifikasi'),
+            'body'       => (string) ($row['body'] ?? ''),
+            'is_read'    => (bool) ($row['is_read'] ?? 0),
+            'created_at' => (string) self::iso((string) $row['created_at']),
+        ];
+    }
 }

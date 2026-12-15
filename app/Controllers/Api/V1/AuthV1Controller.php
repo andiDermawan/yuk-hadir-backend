@@ -55,52 +55,66 @@ class AuthV1Controller extends V1BaseController
                 return $this->v1Error('DEVICE_ID_REQUIRED', 'ID perangkat wajib dikirim untuk login mahasiswa.', 422);
             }
 
-            $userActiveDevice = $deviceModel
-                ->where('user_id', (int) $user['id'])
-                ->where('is_active', 1)
-                ->first();
+            $db = db_connect();
+            $db->transBegin();
+            try {
+                // Serialize concurrent logins for this student row
+                $db->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [(int) $user['id']]);
 
-            $deviceOwner = $deviceModel
-                ->where('device_id', $deviceId)
-                ->where('is_active', 1)
-                ->first();
+                $userActiveDevice = $deviceModel
+                    ->where('user_id', (int) $user['id'])
+                    ->where('is_active', 1)
+                    ->first();
 
-            if ($userActiveDevice && $userActiveDevice['device_id'] !== $deviceId) {
-                return $this->v1Error(
-                    'DEVICE_MISMATCH',
-                    'Akun ini sudah terikat pada perangkat lain. Hubungi admin untuk reset device binding.',
-                    403
-                );
-            }
+                $deviceOwner = $deviceModel
+                    ->where('device_id', $deviceId)
+                    ->where('is_active', 1)
+                    ->first();
 
-            if ($deviceOwner && (int) $deviceOwner['user_id'] !== (int) $user['id']) {
-                return $this->v1Error(
-                    'DEVICE_MISMATCH',
-                    'Perangkat ini sudah terikat dengan akun mahasiswa lain (1 HP untuk 1 mahasiswa).',
-                    403
-                );
-            }
+                if ($userActiveDevice && $userActiveDevice['device_id'] !== $deviceId) {
+                    $db->transRollback();
+                    return $this->v1Error(
+                        'DEVICE_MISMATCH',
+                        'Akun ini sudah terikat pada perangkat lain. Hubungi admin untuk reset device binding.',
+                        403
+                    );
+                }
 
-            if (! $userActiveDevice) {
-                $newId = $deviceModel->insert([
-                    'user_id'     => (int) $user['id'],
-                    'device_id'   => $deviceId,
-                    'device_name' => $deviceName !== '' ? $deviceName : 'Android Device',
-                    'is_active'   => 1,
-                    'bound_at'    => $nowDb,
-                    'created_at'  => $nowDb,
-                    'updated_at'  => $nowDb,
-                ]);
-                $boundDevice = $deviceModel->find($newId);
-            } else {
-                if ($deviceName !== '' && $userActiveDevice['device_name'] !== $deviceName) {
-                    $deviceModel->update((int) $userActiveDevice['id'], [
-                        'device_name' => $deviceName,
+                if ($deviceOwner && (int) $deviceOwner['user_id'] !== (int) $user['id']) {
+                    $db->transRollback();
+                    return $this->v1Error(
+                        'DEVICE_MISMATCH',
+                        'Perangkat ini sudah terikat dengan akun mahasiswa lain (1 HP untuk 1 mahasiswa).',
+                        403
+                    );
+                }
+
+                if (! $userActiveDevice) {
+                    $newId = $deviceModel->insert([
+                        'user_id'     => (int) $user['id'],
+                        'device_id'   => $deviceId,
+                        'device_name' => $deviceName !== '' ? $deviceName : 'Android Device',
+                        'is_active'   => 1,
+                        'bound_at'    => $nowDb,
+                        'created_at'  => $nowDb,
                         'updated_at'  => $nowDb,
                     ]);
-                    $userActiveDevice['device_name'] = $deviceName;
+                    $boundDevice = $deviceModel->find($newId);
+                } else {
+                    if ($deviceName !== '' && $userActiveDevice['device_name'] !== $deviceName) {
+                        $deviceModel->update((int) $userActiveDevice['id'], [
+                            'device_name' => $deviceName,
+                            'updated_at'  => $nowDb,
+                        ]);
+                        $userActiveDevice['device_name'] = $deviceName;
+                    }
+                    $boundDevice = $userActiveDevice;
                 }
-                $boundDevice = $userActiveDevice;
+
+                $db->transCommit();
+            } catch (Throwable $e) {
+                $db->transRollback();
+                throw $e;
             }
         }
 
@@ -243,6 +257,7 @@ class AuthV1Controller extends V1BaseController
         $input           = $this->getInput();
         $currentPassword = (string) ($input['current_password'] ?? '');
         $newPassword     = (string) ($input['new_password'] ?? '');
+        $confirm         = (string) ($input['new_password_confirmation'] ?? $newPassword);
 
         if ($currentPassword === '' || strlen($newPassword) < 8) {
             return $this->v1Error(
@@ -252,15 +267,32 @@ class AuthV1Controller extends V1BaseController
             );
         }
 
-        $user = $this->currentUser();
-        if (! password_verify($currentPassword, (string) $user['password_hash'])) {
-            return $this->v1Error('INVALID_CREDENTIALS', 'Kata sandi saat ini tidak cocok.', 401);
+        if ($newPassword !== $confirm) {
+            return $this->v1Error('PASSWORD_CONFIRMATION_MISMATCH', 'Konfirmasi kata sandi baru tidak cocok.', 422);
         }
 
-        (new UserModel())->update((int) $user['id'], [
+        $user = $this->currentUser();
+        if (! password_verify($currentPassword, (string) $user['password_hash'])) {
+            return $this->v1Error('INVALID_CURRENT_PASSWORD', 'Kata sandi saat ini tidak cocok.', 400);
+        }
+
+        $nowDb  = ServerTime::toDb();
+        $userId = (int) $user['id'];
+
+        (new UserModel())->update($userId, [
             'password_hash' => password_hash($newPassword, PASSWORD_BCRYPT),
-            'updated_at'    => ServerTime::toDb(),
+            'updated_at'    => $nowDb,
         ]);
+
+        // Revoke all other active tokens so compromised sessions cannot persist after password change.
+        $currentJti   = AuthContext::jti();
+        $tokenBuilder = (new PersonalAccessTokenModel())
+            ->where('user_id', $userId)
+            ->where('revoked_at', null);
+        if ($currentJti !== null) {
+            $tokenBuilder->where('token_jti !=', $currentJti);
+        }
+        $tokenBuilder->set(['revoked_at' => $nowDb])->update();
 
         return $this->v1Ok([
             'message' => 'Kata sandi berhasil diperbarui.',
@@ -269,8 +301,15 @@ class AuthV1Controller extends V1BaseController
 
     public function updateSettings(): ResponseInterface
     {
-        $input   = $this->getInput();
-        $enabled = filter_var($input['reminder_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        $input = $this->getInput();
+        if (! array_key_exists('reminder_enabled', $input)) {
+            return $this->v1Error('VALIDATION_ERROR', 'Field reminder_enabled wajib dikirim.', 422);
+        }
+
+        $enabled = filter_var($input['reminder_enabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($enabled === null) {
+            return $this->v1Error('VALIDATION_ERROR', 'Nilai reminder_enabled harus boolean.', 422);
+        }
 
         (new UserModel())->update($this->currentUserId(), [
             'reminder_enabled' => $enabled ? 1 : 0,

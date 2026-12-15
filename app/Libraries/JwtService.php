@@ -9,16 +9,25 @@ use RuntimeException;
  */
 class JwtService
 {
+    private const MIN_SECRET_BYTES = 32;
+
     private string $secret;
     private int $ttl;
 
-    public function __construct(?string $secret = null, ?int $ttl = null)
+    public function __construct(?string $secret = null, ?int $ttl = null, bool $enforceStrongSecret = false)
     {
+        $mustEnforce    = $enforceStrongSecret || (defined('ENVIRONMENT') && ENVIRONMENT === 'production');
         $resolvedSecret = $secret ?? (string) env('jwt.secret', '');
-        if ($resolvedSecret === '') {
+
+        if ($resolvedSecret === '' && ! $mustEnforce) {
             $resolvedSecret = (string) config('Encryption')->key;
         }
-        if ($resolvedSecret === '') {
+
+        if ($mustEnforce) {
+            if (strlen($resolvedSecret) < self::MIN_SECRET_BYTES) {
+                throw new RuntimeException('JWT_SECRET_NOT_CONFIGURED');
+            }
+        } elseif ($resolvedSecret === '') {
             $resolvedSecret = 'yuk-hadir-dev-fallback-secret-change-in-production';
         }
 

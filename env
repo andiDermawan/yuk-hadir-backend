@@ -77,3 +77,15 @@
 # attendance.minFaceSimilarity = 75
 # attendance.challengeTtlSeconds = 60
 # attendance.maxVerifyAttempts = 3
+
+#--------------------------------------------------------------------
+# PRODUCTION HARDENING (CORS & PROXY)
+#--------------------------------------------------------------------
+
+# cors.allowedOrigins = 'https://admin.hadira.ac.id'
+# app.proxyIPs = ''
+# Production checklist:
+#   CI_ENVIRONMENT = production
+#   app.forceGlobalSecureRequests = true
+#   jwt.secret >= 32 chars (wajib kuat)
+#   encryption.key = 'hex2bin:...'

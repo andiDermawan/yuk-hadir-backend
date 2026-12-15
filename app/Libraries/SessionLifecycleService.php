@@ -10,12 +10,15 @@ use App\Models\LeaveRequestModel;
 /**
  * Handles closing expired or active attendance sessions and backfilling
  * missing enrolled students as 'tanpa_keterangan' using server time.
+ * Uses atomic conditional updates and insert-ignore so parallel requests
+ * never fail with duplicate-key errors.
  */
 class SessionLifecycleService
 {
     public static function closeExpiredSessions(?int $courseId = null): int
     {
         $sessionModel = new AttendanceSessionModel();
+        $db           = db_connect();
         $nowDb        = ServerTime::toDb();
 
         $builder = $sessionModel
@@ -31,11 +34,20 @@ class SessionLifecycleService
 
         foreach ($expired as $session) {
             $sessionId = (int) $session['id'];
-            $sessionModel->update($sessionId, [
-                'status'     => 'closed',
-                'closed_at'  => $session['expires_at'],
-                'updated_at' => $nowDb,
-            ]);
+
+            $db->table('attendance_sessions')
+                ->where('id', $sessionId)
+                ->where('status', 'open')
+                ->update([
+                    'status'     => 'closed',
+                    'closed_at'  => $session['expires_at'],
+                    'updated_at' => $nowDb,
+                ]);
+
+            // Only the worker that won the atomic status transition backfills missing students.
+            if ($db->affectedRows() === 0) {
+                continue;
+            }
 
             self::finalizeMissingStudents($sessionId, (int) $session['course_id'], $nowDb);
             $count++;
@@ -49,6 +61,7 @@ class SessionLifecycleService
      */
     public static function closeSession(int $sessionId): array
     {
+        $db           = db_connect();
         $sessionModel = new AttendanceSessionModel();
         $session      = $sessionModel->find($sessionId);
 
@@ -56,17 +69,26 @@ class SessionLifecycleService
             throw new \RuntimeException('Session not found.');
         }
 
-        $nowDb = ServerTime::toDb();
+        $nowDb       = ServerTime::toDb();
+        $absentCount = 0;
 
-        if ($session['status'] !== 'closed') {
-            $sessionModel->update($sessionId, [
-                'status'     => 'closed',
-                'closed_at'  => $nowDb,
-                'updated_at' => $nowDb,
-            ]);
+        $db->transBegin();
+        try {
+            $db->table('attendance_sessions')
+                ->where('id', $sessionId)
+                ->where('status !=', 'closed')
+                ->update([
+                    'status'     => 'closed',
+                    'closed_at'  => $nowDb,
+                    'updated_at' => $nowDb,
+                ]);
+
+            $absentCount = self::finalizeMissingStudents($sessionId, (int) $session['course_id'], $nowDb);
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
         }
-
-        $absentCount = self::finalizeMissingStudents($sessionId, (int) $session['course_id'], $nowDb);
 
         return [
             'closed_at'              => $session['status'] === 'closed' ? ($session['closed_at'] ?? $nowDb) : $nowDb,
@@ -76,6 +98,7 @@ class SessionLifecycleService
 
     public static function finalizeMissingStudents(int $sessionId, int $courseId, ?string $recordedAt = null): int
     {
+        $db              = db_connect();
         $enrollmentModel = new CourseEnrollmentModel();
         $recordModel     = new AttendanceRecordModel();
         $leaveModel      = new LeaveRequestModel();
@@ -91,7 +114,6 @@ class SessionLifecycleService
             $existingIds[(int) $row['student_id']] = true;
         }
 
-        // Check if any approved leave exists without a record yet.
         $approvedLeaves = $leaveModel
             ->where('session_id', $sessionId)
             ->where('status', 'approved')
@@ -110,17 +132,16 @@ class SessionLifecycleService
                 continue;
             }
 
-            $status = AttendanceStatus::TANPA_KETERANGAN;
-            $note   = 'Tidak melakukan presensi hingga sesi ditutup.';
+            $status  = AttendanceStatus::TANPA_KETERANGAN;
+            $note    = 'Tidak melakukan presensi hingga sesi ditutup.';
+            $isLeave = isset($leaveByStudent[$studentId]);
 
-            if (isset($leaveByStudent[$studentId])) {
+            if ($isLeave) {
                 $status = $leaveByStudent[$studentId]['type'];
                 $note   = 'Surat ' . $leaveByStudent[$studentId]['type'] . ' disetujui.';
-            } else {
-                $absentCount++;
             }
 
-            $recordModel->insert([
+            $db->table('attendance_records')->ignore(true)->insert([
                 'attendance_code'       => AttendanceCodeGenerator::generate(),
                 'session_id'            => $sessionId,
                 'student_id'            => $studentId,
@@ -133,12 +154,16 @@ class SessionLifecycleService
                 'gps_accuracy_meters'   => null,
                 'face_similarity_score' => null,
                 'liveness_passed'       => 0,
-                'verification_method'   => isset($leaveByStudent[$studentId]) ? 'LEAVE_APPROVED' : 'MANUAL_LECTURER',
+                'verification_method'   => $isLeave ? 'LEAVE_APPROVED' : 'MANUAL_LECTURER',
                 'is_manual'             => 0,
                 'note'                  => $note,
                 'created_at'            => $nowDb,
                 'updated_at'            => $nowDb,
             ]);
+
+            if (! $isLeave && $db->affectedRows() > 0) {
+                $absentCount++;
+            }
         }
 
         return $absentCount;

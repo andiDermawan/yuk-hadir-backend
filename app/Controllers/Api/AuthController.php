@@ -56,55 +56,69 @@ class AuthController extends ApiBaseController
                 );
             }
 
-            // Enforce 1:1 rule:
-            // 1) Student's active device must match device_id (or bind if none yet).
-            // 2) This device_id must not be actively bound to another student.
-            $userActiveDevice = $deviceModel
-                ->where('user_id', (int) $user['id'])
-                ->where('is_active', 1)
-                ->first();
+            $db = db_connect();
+            $db->transBegin();
+            try {
+                // Serialize concurrent logins for this student row
+                $db->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [(int) $user['id']]);
 
-            $deviceOwner = $deviceModel
-                ->where('device_id', $deviceId)
-                ->where('is_active', 1)
-                ->first();
+                // Enforce 1:1 rule:
+                // 1) Student's active device must match device_id (or bind if none yet).
+                // 2) This device_id must not be actively bound to another student.
+                $userActiveDevice = $deviceModel
+                    ->where('user_id', (int) $user['id'])
+                    ->where('is_active', 1)
+                    ->first();
 
-            if ($userActiveDevice && $userActiveDevice['device_id'] !== $deviceId) {
-                return $this->failResponse(
-                    'Akun mahasiswa hanya bisa dipakai di 1 HP aktif. Hubungi bagian akademik untuk reset perangkat.',
-                    403,
-                    'DEVICE_MISMATCH'
-                );
-            }
+                $deviceOwner = $deviceModel
+                    ->where('device_id', $deviceId)
+                    ->where('is_active', 1)
+                    ->first();
 
-            if ($deviceOwner && (int) $deviceOwner['user_id'] !== (int) $user['id']) {
-                return $this->failResponse(
-                    'Perangkat ini sudah terikat dengan akun mahasiswa lain (1 HP untuk 1 mahasiswa).',
-                    403,
-                    'DEVICE_MISMATCH'
-                );
-            }
+                if ($userActiveDevice && $userActiveDevice['device_id'] !== $deviceId) {
+                    $db->transRollback();
+                    return $this->failResponse(
+                        'Akun mahasiswa hanya bisa dipakai di 1 HP aktif. Hubungi bagian akademik untuk reset perangkat.',
+                        403,
+                        'DEVICE_MISMATCH'
+                    );
+                }
 
-            if (! $userActiveDevice) {
-                $newDeviceId = $deviceModel->insert([
-                    'user_id'     => (int) $user['id'],
-                    'device_id'   => $deviceId,
-                    'device_name' => $deviceName !== '' ? $deviceName : 'Android Device',
-                    'is_active'   => 1,
-                    'bound_at'    => $nowDb,
-                    'created_at'  => $nowDb,
-                    'updated_at'  => $nowDb,
-                ]);
-                $boundDevice = $deviceModel->find($newDeviceId);
-            } else {
-                if ($deviceName !== '' && $userActiveDevice['device_name'] !== $deviceName) {
-                    $deviceModel->update((int) $userActiveDevice['id'], [
-                        'device_name' => $deviceName,
+                if ($deviceOwner && (int) $deviceOwner['user_id'] !== (int) $user['id']) {
+                    $db->transRollback();
+                    return $this->failResponse(
+                        'Perangkat ini sudah terikat dengan akun mahasiswa lain (1 HP untuk 1 mahasiswa).',
+                        403,
+                        'DEVICE_MISMATCH'
+                    );
+                }
+
+                if (! $userActiveDevice) {
+                    $newDeviceId = $deviceModel->insert([
+                        'user_id'     => (int) $user['id'],
+                        'device_id'   => $deviceId,
+                        'device_name' => $deviceName !== '' ? $deviceName : 'Android Device',
+                        'is_active'   => 1,
+                        'bound_at'    => $nowDb,
+                        'created_at'  => $nowDb,
                         'updated_at'  => $nowDb,
                     ]);
-                    $userActiveDevice['device_name'] = $deviceName;
+                    $boundDevice = $deviceModel->find($newDeviceId);
+                } else {
+                    if ($deviceName !== '' && $userActiveDevice['device_name'] !== $deviceName) {
+                        $deviceModel->update((int) $userActiveDevice['id'], [
+                            'device_name' => $deviceName,
+                            'updated_at'  => $nowDb,
+                        ]);
+                        $userActiveDevice['device_name'] = $deviceName;
+                    }
+                    $boundDevice = $userActiveDevice;
                 }
-                $boundDevice = $userActiveDevice;
+
+                $db->transCommit();
+            } catch (\Throwable $e) {
+                $db->transRollback();
+                throw $e;
             }
         }
 

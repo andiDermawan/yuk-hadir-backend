@@ -66,10 +66,15 @@ Password untuk semua akun demo: `password123`
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Publik | Cek status layanan & `server_time` |
 | `GET` | `/api/v1/server-time` | Publik | Ambil `server_time` |
-| `POST` | `/api/v1/auth/login` | Publik | Login (`identifier`, `password`, `device_id`, `device_name`) |
+| `POST` | `/api/v1/auth/login` | Publik | Login (`identifier`, `password`, `device_id`, `device_name`) — *rate limit 10/menit* |
 | `GET` | `/api/v1/me` | Auth | Profil user, `face_embedding`, `campus_locations` |
+| `PATCH` | `/api/v1/me/settings` | Auth | Update preferensi pengingat kelas (`reminder_enabled`) |
+| `POST` | `/api/v1/auth/change-password` | Auth | Ubah kata sandi & cabut sesi lain — *rate limit 20/menit* |
 | `POST` | `/api/v1/auth/logout` | Auth | Cabut token aktif |
+| `GET` | `/api/v1/notifications` | Auth | Daftar 50 notifikasi terbaru pengguna |
+| `PATCH` | `/api/v1/notifications/{id}/read` | Auth | Tandai notifikasi sebagai sudah dibaca |
 | `POST` | `/api/v1/face/enroll` | Student | Simpan centroid embedding (`model_version`, `sample_count`, `embedding`) & kunci wajah |
+| `POST` | `/api/v1/face/reregister-request` | Student | Ajukan daftar ulang wajah (`reason` min 5 karakter) ke akademik |
 
 #### Contoh Response `POST /api/v1/auth/login` (`200 OK`)
 ```json
@@ -184,7 +189,30 @@ Selain `/api/v1/...`, endpoint berikut tetap tersedia di prefix `/api`:
 | `INVALID_ATTACHMENT` | 400 | Lampiran surat wajib PDF/JPG/PNG maksimal 5 MB |
 | `NOTE_REQUIRED` | 400 | Catatan/alasan wajib diisi saat presensi manual |
 | `ALREADY_ATTENDED` | 409 | Mahasiswa sudah tercatat di sesi tersebut |
+| `DUPLICATE_LEAVE_REQUEST` | 409 | Pengajuan surat izin/sakit untuk sesi ini sudah ada |
+| `DEVICE_SECURITY_VIOLATION` | 403 | Perangkat terdeteksi root/jailbreak |
+| `RATE_LIMIT_EXCEEDED` | 429 | Terlalu banyak permintaan dalam 1 menit (`Retry-After` header disertakan) |
 | `NOT_FOUND` / `SESSION_NOT_FOUND` | 404 | Data tidak ditemukan |
+
+---
+
+## 6A. Checklist Deployment Produksi
+
+1. Set di `.env` server:
+   - `CI_ENVIRONMENT = production`
+   - `app.baseURL = 'https://api.domain-anda.ac.id/'`
+   - `app.forceGlobalSecureRequests = true`
+   - `jwt.secret = '<minimal-32-karakter-acak>'` (wajib; `JwtService` menolak start tanpa secret kuat di production)
+   - `encryption.key = 'hex2bin:<64-hex-chars>'`
+   - `cors.allowedOrigins = 'https://admin.domain-anda.ac.id'` (opsional bila ada web admin)
+2. Arahkan document root Nginx/Apache ke folder `public/`, pastikan `writable/` memiliki izin tulis, dan jadwalkan cron harian:
+   ```bash
+   0 2 * * * cd /path/to/yuk-hadir-backend && php spark app:prune >> writable/logs/prune.log 2>&1
+   ```
+3. Build Flutter dengan URL produksi:
+   ```bash
+   flutter build apk --release --dart-define=API_BASE_URL=https://api.domain-anda.ac.id/api/v1
+   ```
 
 ---
 

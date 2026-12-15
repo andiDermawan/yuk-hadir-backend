@@ -94,7 +94,14 @@ class AuthFilter implements FilterInterface
             }
         }
 
-        $tokenModel->update((int) $tokenRow['id'], ['last_used_at' => $nowDb]);
+        // Throttle last_used_at writes (update at most once every 5 minutes) to avoid write contention.
+        $lastUsedAt  = $tokenRow['last_used_at'] ?? null;
+        $shouldTouch = $lastUsedAt === null
+            || (ServerTime::now()->getTimestamp() - ServerTime::parseDb((string) $lastUsedAt)->getTimestamp()) >= 300;
+        if ($shouldTouch) {
+            $tokenModel->update((int) $tokenRow['id'], ['last_used_at' => $nowDb]);
+        }
+
         AuthContext::setUser($user, $jti, $tokenDeviceId !== null ? (string) $tokenDeviceId : null);
 
         return null;

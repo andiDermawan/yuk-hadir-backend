@@ -111,48 +111,61 @@ class LecturerV1Controller extends V1BaseController
             return $this->v1Error('NOT_FOUND', 'Lokasi kampus tidak ditemukan.', 404);
         }
 
-        $sessionModel = new AttendanceSessionModel();
-        $now          = ServerTime::now();
-        $nowDb        = ServerTime::toDb($now);
-
-        $existingOpen = $sessionModel
-            ->where('course_id', $courseId)
-            ->where('status', 'open')
-            ->where('expires_at >=', $nowDb)
-            ->first();
-
-        if ($existingOpen) {
-            return $this->v1Error('SESSION_ALREADY_OPEN', 'Sesi untuk kelas ini masih sedang dibuka.', 409);
-        }
-
-        $lastSession   = $sessionModel->where('course_id', $courseId)->orderBy('meeting_number', 'DESC')->first();
-        $meetingNumber = $lastSession ? ((int) $lastSession['meeting_number'] + 1) : 1;
-
+        $sessionModel   = new AttendanceSessionModel();
+        $now            = ServerTime::now();
+        $nowDb          = ServerTime::toDb($now);
         $onTimeDeadline = $now->addMinutes($tolerance);
         $expiresAt      = $now->addMinutes($duration);
+        $db             = db_connect();
+        $sessionId      = 0;
 
-        $schedule = (new CourseScheduleModel())
-            ->where('course_id', $courseId)
-            ->where('day_of_week', ServerTime::dayOfWeekIso($now))
-            ->first();
+        $db->transBegin();
+        try {
+            // Lock course row to prevent double-tap duplicate open sessions
+            $db->query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [$courseId]);
 
-        $sessionId = (int) $sessionModel->insert([
-            'course_id'                 => $courseId,
-            'schedule_id'               => $schedule ? (int) $schedule['id'] : null,
-            'location_id'               => $locationId,
-            'meeting_number'            => $meetingNumber,
-            'session_date'              => ServerTime::todayDate($now),
-            'opened_by'                 => $lecturerId,
-            'opened_at'                 => $nowDb,
-            'duration_minutes'          => $duration,
-            'on_time_tolerance_minutes' => $tolerance,
-            'on_time_deadline_at'       => ServerTime::toDb($onTimeDeadline),
-            'expires_at'                => ServerTime::toDb($expiresAt),
-            'closed_at'                 => null,
-            'status'                    => 'open',
-            'created_at'                => $nowDb,
-            'updated_at'                => $nowDb,
-        ]);
+            $existingOpen = $sessionModel
+                ->where('course_id', $courseId)
+                ->where('status', 'open')
+                ->where('expires_at >=', $nowDb)
+                ->first();
+
+            if ($existingOpen) {
+                $db->transRollback();
+                return $this->v1Error('SESSION_ALREADY_OPEN', 'Sesi untuk kelas ini masih sedang dibuka.', 409);
+            }
+
+            $lastSession   = $sessionModel->where('course_id', $courseId)->orderBy('meeting_number', 'DESC')->first();
+            $meetingNumber = $lastSession ? ((int) $lastSession['meeting_number'] + 1) : 1;
+
+            $schedule = (new CourseScheduleModel())
+                ->where('course_id', $courseId)
+                ->where('day_of_week', ServerTime::dayOfWeekIso($now))
+                ->first();
+
+            $sessionId = (int) $sessionModel->insert([
+                'course_id'                 => $courseId,
+                'schedule_id'               => $schedule ? (int) $schedule['id'] : null,
+                'location_id'               => $locationId,
+                'meeting_number'            => $meetingNumber,
+                'session_date'              => ServerTime::todayDate($now),
+                'opened_by'                 => $lecturerId,
+                'opened_at'                 => $nowDb,
+                'duration_minutes'          => $duration,
+                'on_time_tolerance_minutes' => $tolerance,
+                'on_time_deadline_at'       => ServerTime::toDb($onTimeDeadline),
+                'expires_at'                => ServerTime::toDb($expiresAt),
+                'closed_at'                 => null,
+                'status'                    => 'open',
+                'created_at'                => $nowDb,
+                'updated_at'                => $nowDb,
+            ]);
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
+        }
 
         $enrollments = (new CourseEnrollmentModel())->where('course_id', $courseId)->findAll();
         $notifModel  = new NotificationModel();
