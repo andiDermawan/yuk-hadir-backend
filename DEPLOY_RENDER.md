@@ -63,6 +63,16 @@ Saat container start:
 
 ---
 
+## 4b. Opsional: Seeding Data Uji Universitas Lambung Mangkurat (ULM)
+Jika ingin mengisi database dengan data uji realistis **Universitas Lambung Mangkurat** (lokasi & koordinat GPS Kampus Banjarmasin Kayutangi & Banjarbaru, 4 dosen, 12 mahasiswa TI/Ilkom/Pilkom, 8 mata kuliah, jadwal, dan sampel riwayat presensi/izin/reset wajah):
+1. Di Render Dashboard → **Environment**, tambahkan sementara:
+   - `RUN_SEEDER` = `UlmSeeder`
+   - *(Opsional)* `SEED_DEMO_PASSWORD` = password default akun uji (default jika kosong: `password123`)
+2. Tunggu deploy selesai — `UlmSeeder` idempoten (tidak menimpa akun `ADMIN01` yang sudah ada dan aman terhadap restart).
+3. Setelah data tampil di `/admin`, **hapus** variabel `RUN_SEEDER` (dan `SEED_DEMO_PASSWORD`) dari Render Environment agar tidak berjalan setiap kali startup.
+
+---
+
 ## 5. Catatan Penting Render Free Tier
 - **Spin-down (Sleep):** Paket `free` Render akan menidurkan container setelah ~15 menit tanpa traffic; request pertama setelah tidur membutuhkan waktu bangun sekitar 30–50 detik.
 - **Disk Sementara (*Ephemeral*):** Pada paket `free`, file di `writable/uploads/leaves/` (lampiran surat izin/sakit) akan hilang saat container redeploy atau restart. Jika masuk ke pemakaian jangka panjang yang menyimpan bukti surat izin, gunakan **Render Persistent Disk** (paket berbayar) yang di-mount ke `/var/www/html/writable/uploads` atau simpan lampiran ke object storage (S3/R2).

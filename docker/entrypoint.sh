@@ -34,4 +34,9 @@ if [ -n "${BOOTSTRAP_ADMIN_IDENTIFIER:-}" ] && [ -n "${BOOTSTRAP_ADMIN_PASSWORD:
     su -s /bin/sh www-data -c "php /var/www/html/spark admin:bootstrap"
 fi
 
+if [ "${RUN_SEEDER:-}" = "UlmSeeder" ] || [ "${RUN_SEEDER:-}" = "DemoSeeder" ]; then
+    echo "[entrypoint] Running database seeder: ${RUN_SEEDER}..."
+    su -s /bin/sh www-data -c "php /var/www/html/spark db:seed ${RUN_SEEDER}"
+fi
+
 exec "$@"
