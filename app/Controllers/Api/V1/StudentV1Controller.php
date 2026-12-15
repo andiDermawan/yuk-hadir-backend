@@ -152,7 +152,7 @@ class StudentV1Controller extends V1BaseController
         }
 
         $faceProfile = (new FaceProfileModel())->where('user_id', $studentId)->first();
-        if (! $faceProfile || $faceProfile['status'] !== 'registered') {
+        if (! $faceProfile || ! in_array($faceProfile['status'], ['registered', 'pending_reregistration'], true)) {
             return $this->v1Error('FACE_NOT_REGISTERED', 'Wajah belum terdaftar.', 403);
         }
 
@@ -542,5 +542,27 @@ class StudentV1Controller extends V1BaseController
         return $this->v1Ok([
             'leave_request' => V1Serializer::leaveRequest($row),
         ], 201);
+    }
+
+    public function notifications(): ResponseInterface
+    {
+        $userId = $this->currentUserId();
+        $rows   = (new NotificationModel())
+            ->where('user_id', $userId)
+            ->orderBy('created_at', 'DESC')
+            ->findAll(30);
+
+        $items = array_map(static function (array $row): array {
+            return [
+                'id'         => (string) $row['id'],
+                'type'       => (string) $row['type'],
+                'title'      => (string) $row['title'],
+                'body'       => (string) $row['body'],
+                'is_read'    => (bool) ($row['is_read'] ?? 0),
+                'created_at' => (string) V1Serializer::iso((string) $row['created_at']),
+            ];
+        }, $rows);
+
+        return $this->v1Ok(['notifications' => $items]);
     }
 }

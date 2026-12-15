@@ -78,10 +78,10 @@ class V1Serializer
      */
     public static function user(array $user, ?array $activeDevice, ?array $faceProfile): array
     {
-        $hasFace = $faceProfile !== null && $faceProfile['status'] === 'registered';
+        $hasFace = $faceProfile !== null && in_array($faceProfile['status'], ['registered', 'pending_reregistration'], true);
         $email   = trim((string) ($user['email'] ?? ''));
         if ($email === '') {
-            $email = strtolower((string) $user['identity_number']) . '@hadira.ac.id';
+            $email = strtolower((string) $user['identity_number']) . '@yukhadir.ac.id';
         }
 
         return [

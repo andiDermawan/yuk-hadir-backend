@@ -125,7 +125,7 @@ class AuthV1Controller extends V1BaseController
         ]);
 
         $faceProfile   = (new FaceProfileModel())->where('user_id', (int) $user['id'])->first();
-        $faceEmbedding = $faceProfile && $faceProfile['status'] === 'registered'
+        $faceEmbedding = $faceProfile && in_array($faceProfile['status'], ['registered', 'pending_reregistration'], true)
             ? $this->decryptEmbedding($faceProfile['embedding_encrypted'] ?? null)
             : null;
 
@@ -143,7 +143,7 @@ class AuthV1Controller extends V1BaseController
         $userId      = (int) $user['id'];
         $device      = (new UserDeviceModel())->where('user_id', $userId)->where('is_active', 1)->first();
         $faceProfile = (new FaceProfileModel())->where('user_id', $userId)->first();
-        $embedding   = $faceProfile && $faceProfile['status'] === 'registered'
+        $embedding   = $faceProfile && in_array($faceProfile['status'], ['registered', 'pending_reregistration'], true)
             ? $this->decryptEmbedding($faceProfile['embedding_encrypted'] ?? null)
             : null;
 
@@ -190,7 +190,7 @@ class AuthV1Controller extends V1BaseController
         $faceModel = new FaceProfileModel();
         $existing  = $faceModel->where('user_id', $userId)->first();
 
-        if ($existing && (int) $existing['is_locked'] === 1 && $existing['status'] === 'registered') {
+        if ($existing && (int) $existing['is_locked'] === 1) {
             return $this->v1Error(
                 'FACE_LOCKED',
                 'Wajah sudah terdaftar dan terkunci. Hubungi bagian akademik untuk reset.',
@@ -235,6 +235,88 @@ class AuthV1Controller extends V1BaseController
 
         return $this->v1Ok([
             'user' => V1Serializer::user($user, $device, $faceProfile),
+        ]);
+    }
+
+    public function changePassword(): ResponseInterface
+    {
+        $input           = $this->getInput();
+        $currentPassword = (string) ($input['current_password'] ?? '');
+        $newPassword     = (string) ($input['new_password'] ?? '');
+
+        if ($currentPassword === '' || strlen($newPassword) < 8) {
+            return $this->v1Error(
+                'VALIDATION_ERROR',
+                'Kata sandi lama wajib diisi dan kata sandi baru minimal 8 karakter.',
+                422
+            );
+        }
+
+        $user = $this->currentUser();
+        if (! password_verify($currentPassword, (string) $user['password_hash'])) {
+            return $this->v1Error('INVALID_CREDENTIALS', 'Kata sandi saat ini tidak cocok.', 401);
+        }
+
+        (new UserModel())->update((int) $user['id'], [
+            'password_hash' => password_hash($newPassword, PASSWORD_BCRYPT),
+            'updated_at'    => ServerTime::toDb(),
+        ]);
+
+        return $this->v1Ok([
+            'message' => 'Kata sandi berhasil diperbarui.',
+        ]);
+    }
+
+    public function updateSettings(): ResponseInterface
+    {
+        $input   = $this->getInput();
+        $enabled = filter_var($input['reminder_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
+        (new UserModel())->update($this->currentUserId(), [
+            'reminder_enabled' => $enabled ? 1 : 0,
+            'updated_at'       => ServerTime::toDb(),
+        ]);
+
+        return $this->v1Ok([
+            'reminder_enabled' => $enabled,
+        ]);
+    }
+
+    public function requestFaceReregister(): ResponseInterface
+    {
+        $input  = $this->getInput();
+        $reason = trim((string) ($input['reason'] ?? ''));
+
+        if (strlen($reason) < 5) {
+            return $this->v1Error(
+                'VALIDATION_ERROR',
+                'Tuliskan alasan daftar ulang wajah minimal 5 karakter.',
+                422
+            );
+        }
+
+        $userId    = $this->currentUserId();
+        $faceModel = new FaceProfileModel();
+        $existing  = $faceModel->where('user_id', $userId)->first();
+
+        if (! $existing || in_array($existing['status'], ['unregistered', 'deleted'], true)) {
+            return $this->v1Error(
+                'FACE_NOT_REGISTERED',
+                'Wajah belum terdaftar, silakan daftar langsung.',
+                400
+            );
+        }
+
+        $nowDb = ServerTime::toDb();
+        $faceModel->update((int) $existing['id'], [
+            'status'                  => 'pending_reregistration',
+            'reregister_reason'       => $reason,
+            'reregister_requested_at' => $nowDb,
+            'updated_at'              => $nowDb,
+        ]);
+
+        return $this->v1Ok([
+            'message' => 'Permintaan daftar ulang wajah berhasil dikirim ke bagian akademik.',
         ]);
     }
 }

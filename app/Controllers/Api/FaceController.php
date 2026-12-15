@@ -22,7 +22,7 @@ class FaceController extends ApiBaseController
 
         return $this->ok([
             'status'                  => $profile['status'] ?? 'unregistered',
-            'is_registered'           => $profile !== null && $profile['status'] === 'registered',
+            'is_registered'           => $profile !== null && in_array($profile['status'], ['registered', 'pending_reregistration'], true),
             'is_locked'               => $profile ? (bool) $profile['is_locked'] : false,
             'model_version'           => $profile['model_version'] ?? null,
             'has_encrypted_backup'    => ! empty($profile['embedding_encrypted']),
@@ -75,7 +75,7 @@ class FaceController extends ApiBaseController
         $existing     = $faceModel->where('user_id', $userId)->first();
         $nowDb        = ServerTime::toDb();
 
-        if ($existing && (int) $existing['is_locked'] === 1 && $existing['status'] === 'registered') {
+        if ($existing && (int) $existing['is_locked'] === 1) {
             return $this->failResponse(
                 'Data wajah sudah terkunci. Ajukan daftar ulang ke bagian akademik jika ingin mengganti.',
                 409,

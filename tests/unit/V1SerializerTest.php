@@ -108,4 +108,38 @@ final class V1SerializerTest extends CIUnitTestCase
         $this->assertTrue($out['face_is_locked']);
         $this->assertSame('2026-12-15T10:00:00+08:00', $out['face_enrolled_at']);
     }
+
+    public function testPendingReregistrationStillCountsAsRegisteredUntilAdminResets(): void
+    {
+        $user = [
+            'id'              => 3,
+            'role'            => 'student',
+            'identity_number' => '220101001',
+            'full_name'       => 'Budi Santoso',
+            'email'           => '',
+        ];
+
+        $pending = V1Serializer::user($user, null, [
+            'status'            => 'pending_reregistration',
+            'is_locked'         => 1,
+            'consent_agreed_at' => '2026-12-15 10:00:00',
+        ]);
+        $this->assertTrue($pending['has_face_profile']);
+        $this->assertTrue($pending['face_is_locked']);
+        $this->assertSame('220101001@yukhadir.ac.id', $pending['email']);
+
+        $unregistered = V1Serializer::user($user, null, [
+            'status'    => 'unregistered',
+            'is_locked' => 0,
+        ]);
+        $this->assertFalse($unregistered['has_face_profile']);
+        $this->assertFalse($unregistered['face_is_locked']);
+
+        $deleted = V1Serializer::user($user, null, [
+            'status'    => 'deleted',
+            'is_locked' => 0,
+        ]);
+        $this->assertFalse($deleted['has_face_profile']);
+        $this->assertFalse($deleted['face_is_locked']);
+    }
 }

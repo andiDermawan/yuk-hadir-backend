@@ -20,13 +20,17 @@ $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (R
         // Authenticated shared endpoints
         $routes->group('', ['filter' => 'auth'], static function (RouteCollection $routes): void {
             $routes->get('me', 'V1\AuthV1Controller::me');
+            $routes->patch('me/settings', 'V1\AuthV1Controller::updateSettings');
+            $routes->post('auth/change-password', 'V1\AuthV1Controller::changePassword');
             $routes->post('auth/logout', 'V1\AuthV1Controller::logout');
+            $routes->get('notifications', 'V1\StudentV1Controller::notifications');
             $routes->get('leaves/(:num)/attachment', 'LeaveController::attachment/$1');
         });
 
         // Student endpoints
         $routes->group('', ['filter' => ['auth', 'role:student']], static function (RouteCollection $routes): void {
             $routes->post('face/enroll', 'V1\AuthV1Controller::enrollFace');
+            $routes->post('face/reregister-request', 'V1\AuthV1Controller::requestFaceReregister');
             $routes->get('classes/today', 'V1\StudentV1Controller::todayClasses');
             $routes->post('sessions/(:num)/challenge', 'V1\StudentV1Controller::requestChallenge/$1');
             $routes->post('sessions/(:num)/attend', 'V1\StudentV1Controller::attendSession/$1');
