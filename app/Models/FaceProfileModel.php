@@ -15,6 +15,7 @@ class FaceProfileModel extends Model
         'status',
         'consent_agreed_at',
         'model_version',
+        'sample_count',
         'face_template_hash',
         'embedding_encrypted',
         'is_locked',

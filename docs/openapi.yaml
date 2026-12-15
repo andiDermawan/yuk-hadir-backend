@@ -805,3 +805,283 @@ paths:
       responses:
         "201":
           description: Jadwal dibuat
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: Cek kesehatan server (v1)
+      security: []
+      responses:
+        "200":
+          description: Service sehat
+  /api/v1/server-time:
+    get:
+      tags: [Health]
+      summary: Ambil waktu server Asia/Makassar (v1)
+      security: []
+      responses:
+        "200":
+          description: Waktu server
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login v1 (Flutter RemoteApiService)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, example: "220101001" }
+                password: { type: string, example: "password123" }
+                device_id: { type: string, example: "A1B2-C3D4" }
+                device_name: { type: string, example: "Pixel 7 Android 14" }
+      responses:
+        "200":
+          description: AuthResult (access_token, user, face_embedding, campus_locations, server_time)
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      summary: Profil v1 (UserProfileBundle)
+      responses:
+        "200":
+          description: UserProfileBundle
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout v1
+      responses:
+        "200":
+          description: Berhasil keluar
+  /api/v1/face/enroll:
+    post:
+      tags: [Face]
+      summary: Simpan centroid embedding wajah on-device (v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model_version, sample_count, embedding]
+              properties:
+                model_version: { type: string, example: "mobilefacenet_v1" }
+                sample_count: { type: integer, example: 3 }
+                embedding:
+                  type: array
+                  items: { type: number }
+      responses:
+        "200":
+          description: User terupdate dengan has_face_profile=true
+  /api/v1/classes/today:
+    get:
+      tags: [Student]
+      summary: Daftar kelas mahasiswa hari ini (v1)
+      responses:
+        "200":
+          description: List TodayClassSchedule
+  /api/v1/sessions/{sessionId}/challenge:
+    post:
+      tags: [Attendance]
+      summary: Minta challenge_token 60 detik sebelum verifikasi liveness (v1)
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_id: { type: string }
+      responses:
+        "200":
+          description: challenge_token dan expires_at
+  /api/v1/sessions/{sessionId}/attend:
+    post:
+      tags: [Attendance]
+      summary: Kirim hasil verifikasi wajah & liveness on-device (v1)
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, device_id, similarity_score, liveness_passed, liveness_actions, location]
+              properties:
+                challenge_token: { type: string }
+                device_id: { type: string }
+                similarity_score: { type: number, example: 0.915 }
+                liveness_passed: { type: boolean, example: true }
+                liveness_actions:
+                  type: array
+                  items: { type: string }
+                location:
+                  type: object
+                  properties:
+                    latitude: { type: number }
+                    longitude: { type: number }
+                    accuracy: { type: number }
+                    is_mock_location: { type: boolean }
+      responses:
+        "201":
+          description: AttendanceSubmissionResult
+  /api/v1/leaves:
+    get:
+      tags: [Leaves]
+      summary: Daftar surat izin/sakit mahasiswa (v1)
+      responses:
+        "200":
+          description: Daftar LeaveRequest
+    post:
+      tags: [Leaves]
+      summary: Ajukan surat izin/sakit (v1)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [session_id, leave_type, reason, attachment]
+              properties:
+                session_id: { type: integer }
+                leave_type: { type: string, enum: [SAKIT, IZIN] }
+                reason: { type: string }
+                attachment: { type: string, format: binary }
+      responses:
+        "201":
+          description: LeaveRequest dibuat
+  /api/v1/leaves/{id}/attachment:
+    get:
+      tags: [Leaves]
+      summary: Unduh lampiran surat (v1)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: File lampiran
+  /api/v1/attendance/history:
+    get:
+      tags: [Student]
+      summary: Ringkasan & riwayat presensi mahasiswa (v1)
+      responses:
+        "200":
+          description: summaries dan records
+  /api/v1/lecturer/classes/today:
+    get:
+      tags: [Lecturer]
+      summary: Daftar kelas dosen hari ini (v1)
+      responses:
+        "200":
+          description: List TodayClassSchedule
+  /api/v1/lecturer/sessions/open:
+    post:
+      tags: [Lecturer]
+      summary: Buka sesi presensi oleh dosen (v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [class_id, location_id, duration_minutes, late_tolerance_minutes]
+              properties:
+                class_id: { type: string, example: "5" }
+                location_id: { type: string, example: "1" }
+                duration_minutes: { type: integer, example: 45 }
+                late_tolerance_minutes: { type: integer, example: 15 }
+      responses:
+        "201":
+          description: AttendanceSession
+  /api/v1/lecturer/sessions/{sessionId}/close:
+    post:
+      tags: [Lecturer]
+      summary: Tutup sesi presensi oleh dosen (v1)
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: AttendanceSession
+  /api/v1/lecturer/sessions/{sessionId}/records:
+    get:
+      tags: [Lecturer]
+      summary: Daftar hadir mahasiswa pada sesi (v1)
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: List SessionStudentRosterItem
+  /api/v1/lecturer/sessions/{sessionId}/manual-attend:
+    post:
+      tags: [Lecturer]
+      summary: Presensi manual oleh dosen (v1)
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [student_id, status, note]
+              properties:
+                student_id: { type: string }
+                status: { type: string, enum: [HADIR, IZIN, SAKIT, ALPA] }
+                note: { type: string }
+      responses:
+        "200":
+          description: SessionStudentRosterItem
+  /api/v1/lecturer/leaves:
+    get:
+      tags: [Lecturer]
+      summary: Daftar surat izin/sakit untuk dosen (v1)
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+      responses:
+        "200":
+          description: List LeaveRequest
+  /api/v1/lecturer/leaves/{leaveId}/review:
+    patch:
+      tags: [Lecturer]
+      summary: Setujui atau tolak surat izin/sakit (v1)
+      parameters:
+        - name: leaveId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [APPROVED, REJECTED] }
+                review_note: { type: string }
+      responses:
+        "200":
+          description: LeaveRequest

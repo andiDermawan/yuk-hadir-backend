@@ -21,15 +21,17 @@ class DemoSeeder extends Seeder
         $today   = ServerTime::todayDate($now);
         $pass    = password_hash('password123', PASSWORD_BCRYPT);
 
-        // 1. Users: 1 Admin, 1 Lecturer, 5 Students
+        // 1. Users: 1 Admin, 2 Lecturers, 8 Students
         $this->db->table('users')->insertBatch([
             [
                 'identity_number'       => 'ADMIN01',
                 'password_hash'         => $pass,
                 'role'                  => 'admin',
                 'full_name'             => 'Bagian Akademik',
+                'email'                 => 'akademik@hadira.ac.id',
                 'prodi'                 => null,
                 'semester_active'       => null,
+                'active_semester'       => null,
                 'class_name'            => null,
                 'academic_advisor_name' => null,
                 'reminder_enabled'      => 1,
@@ -42,8 +44,26 @@ class DemoSeeder extends Seeder
                 'password_hash'         => $pass,
                 'role'                  => 'lecturer',
                 'full_name'             => 'Dr. Ahmad Fauzi, M.Kom.',
+                'email'                 => 'ahmad.fauzi@hadira.ac.id',
                 'prodi'                 => 'Teknologi Informasi',
                 'semester_active'       => null,
+                'active_semester'       => null,
+                'class_name'            => null,
+                'academic_advisor_name' => null,
+                'reminder_enabled'      => 1,
+                'is_active'             => 1,
+                'created_at'            => $nowDb,
+                'updated_at'            => $nowDb,
+            ],
+            [
+                'identity_number'       => '0412088901',
+                'password_hash'         => $pass,
+                'role'                  => 'lecturer',
+                'full_name'             => 'Dr. Hendra Wijaya, M.Kom.',
+                'email'                 => 'hendra.wijaya@hadira.ac.id',
+                'prodi'                 => 'Teknik Informatika',
+                'semester_active'       => null,
+                'active_semester'       => null,
                 'class_name'            => null,
                 'academic_advisor_name' => null,
                 'reminder_enabled'      => 1,
@@ -53,25 +73,31 @@ class DemoSeeder extends Seeder
             ],
         ]);
 
-        $lecturerId = (int) $this->db->table('users')->where('identity_number', '19850101')->get()->getRow()->id;
+        $lecturerId       = (int) $this->db->table('users')->where('identity_number', '19850101')->get()->getRow()->id;
+        $hendraLecturerId = (int) $this->db->table('users')->where('identity_number', '0412088901')->get()->getRow()->id;
 
         $studentRows = [
-            ['2201001', 'Mahasiswa Contoh'],
-            ['2201002', 'Siti Rahmawati'],
-            ['2201003', 'Budi Santoso'],
-            ['2201004', 'Dewi Lestari'],
-            ['2201005', 'Rizky Pratama'],
+            ['2201001', 'Mahasiswa Contoh', 'mahasiswa.contoh@hadira.ac.id', 'Teknologi Informasi', 5, '5 (Ganjil 2026/2027)', 'A'],
+            ['2201002', 'Siti Rahmawati', 'siti.rahmawati@hadira.ac.id', 'Teknologi Informasi', 5, '5 (Ganjil 2026/2027)', 'A'],
+            ['2201003', 'Budi Santoso', 'budi.santoso@hadira.ac.id', 'Teknologi Informasi', 5, '5 (Ganjil 2026/2027)', 'A'],
+            ['2201004', 'Dewi Lestari', 'dewi.lestari@hadira.ac.id', 'Teknologi Informasi', 5, '5 (Ganjil 2026/2027)', 'A'],
+            ['2201005', 'Rizky Pratama', 'rizky.pratama@hadira.ac.id', 'Teknologi Informasi', 5, '5 (Ganjil 2026/2027)', 'A'],
+            ['220101001', 'Budi Santoso (Demo)', 'budi.demo@hadira.ac.id', 'Teknik Informatika', 4, '4 (Genap 2026/2027)', 'TI-4A'],
+            ['220101002', 'Siti Rahma (Demo)', 'siti.demo@hadira.ac.id', 'Teknik Informatika', 4, '4 (Genap 2026/2027)', 'TI-4A'],
+            ['220101003', 'Dimas Pratama (Demo)', 'dimas.demo@hadira.ac.id', 'Teknik Informatika', 4, '4 (Genap 2026/2027)', 'TI-4A'],
         ];
 
-        foreach ($studentRows as [$nim, $name]) {
+        foreach ($studentRows as [$nim, $name, $email, $prodi, $semNum, $semLabel, $cls]) {
             $this->db->table('users')->insert([
                 'identity_number'       => $nim,
                 'password_hash'         => $pass,
                 'role'                  => 'student',
                 'full_name'             => $name,
-                'prodi'                 => 'Teknologi Informasi',
-                'semester_active'       => '5 (Ganjil 2026/2027)',
-                'class_name'            => 'A',
+                'email'                 => $email,
+                'prodi'                 => $prodi,
+                'semester_active'       => $semLabel,
+                'active_semester'       => $semNum,
+                'class_name'            => $cls,
                 'academic_advisor_name' => 'Dr. Ahmad Fauzi, M.Kom.',
                 'reminder_enabled'      => 1,
                 'is_active'             => 1,
@@ -152,6 +178,7 @@ class DemoSeeder extends Seeder
             ['TI-502', 'Basis Data', 3, 'A', 'Ganjil 2026/2027', $lecturerId, $locR23, 75, 16],
             ['TI-503', 'Rekayasa Perangkat Lunak', 3, 'A', 'Ganjil 2026/2027', $lecturerId, $locR31, 75, 16],
             ['TI-504', 'Jaringan Komputer', 3, 'A', 'Ganjil 2026/2027', $lecturerId, $locLab1, 75, 16],
+            ['TI-401', 'Pemrograman Mobile (TI-4A)', 3, 'TI-4A', 'Genap 2026/2027', $hendraLecturerId, $locLab1, 75, 16],
         ];
 
         foreach ($coursesData as $c) {
@@ -174,9 +201,10 @@ class DemoSeeder extends Seeder
         $courseBd     = (int) $this->db->table('courses')->where('code', 'TI-502')->get()->getRow()->id;
         $courseRpl    = (int) $this->db->table('courses')->where('code', 'TI-503')->get()->getRow()->id;
         $courseJarkom = (int) $this->db->table('courses')->where('code', 'TI-504')->get()->getRow()->id;
+        $courseTi4a   = (int) $this->db->table('courses')->where('code', 'TI-401')->get()->getRow()->id;
 
-        // 4. Enrollments for all 5 students in all 4 courses
-        foreach ([$courseMobile, $courseBd, $courseRpl, $courseJarkom] as $courseId) {
+        // 4. Enrollments for all students
+        foreach ([$courseMobile, $courseBd, $courseRpl, $courseJarkom, $courseTi4a] as $courseId) {
             foreach ($students as $st) {
                 $this->db->table('course_enrollments')->insert([
                     'course_id'  => $courseId,
@@ -193,6 +221,7 @@ class DemoSeeder extends Seeder
             [$courseBd,     1, '10:00:00', '11:40:00', $locR23],
             [$courseRpl,    1, '13:00:00', '14:40:00', $locR31],
             [$courseJarkom, 2, '08:00:00', '09:40:00', $locLab1],
+            [$courseTi4a,   2, '10:00:00', '11:40:00', $locLab1],
             [$courseBd,     3, '10:00:00', '11:40:00', $locR23],
             [$courseMobile, 4, '08:00:00', '09:40:00', $locLab1],
             [$courseRpl,    5, '13:00:00', '14:40:00', $locR31],
@@ -308,8 +337,13 @@ class DemoSeeder extends Seeder
                 'longitude'             => $ss['student_status'] === AttendanceStatus::HADIR ? 114.5891200 : null,
                 'distance_meters'       => $ss['student_status'] === AttendanceStatus::HADIR ? 24.50 : null,
                 'gps_accuracy_meters'   => $ss['student_status'] === AttendanceStatus::HADIR ? 12.00 : null,
-                'face_similarity_score' => $ss['student_status'] === AttendanceStatus::HADIR ? 91.50 : null,
+                'face_similarity_score' => $ss['student_status'] === AttendanceStatus::HADIR ? 0.9150 : null,
                 'liveness_passed'       => $ss['student_status'] === AttendanceStatus::HADIR ? 1 : 0,
+                'verification_method'   => $ss['student_status'] === AttendanceStatus::HADIR
+                    ? 'FACE_BIOMETRIC'
+                    : (in_array($ss['student_status'], [AttendanceStatus::IZIN, AttendanceStatus::SAKIT], true)
+                        ? 'LEAVE_APPROVED'
+                        : 'MANUAL_LECTURER'),
                 'is_manual'             => 0,
                 'note'                  => null,
                 'created_at'            => $nowDb,

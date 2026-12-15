@@ -1,0 +1,75 @@
+<?php
+
+use App\Libraries\AttendanceStatus;
+use App\Libraries\V1Serializer;
+use CodeIgniter\Test\CIUnitTestCase;
+
+/**
+ * @internal
+ */
+final class V1SerializerTest extends CIUnitTestCase
+{
+    public function testRoleMappingToFrontend(): void
+    {
+        $this->assertSame('mahasiswa', V1Serializer::roleToFrontend('student'));
+        $this->assertSame('dosen', V1Serializer::roleToFrontend('lecturer'));
+        $this->assertSame('admin', V1Serializer::roleToFrontend('admin'));
+    }
+
+    public function testStatusMappingBetweenDbAndFrontend(): void
+    {
+        $this->assertSame('HADIR', V1Serializer::statusToFrontend(AttendanceStatus::HADIR));
+        $this->assertSame('IZIN', V1Serializer::statusToFrontend(AttendanceStatus::IZIN));
+        $this->assertSame('SAKIT', V1Serializer::statusToFrontend(AttendanceStatus::SAKIT));
+        $this->assertSame('ALPA', V1Serializer::statusToFrontend(AttendanceStatus::TANPA_KETERANGAN));
+        $this->assertSame('BELUM_ABSEN', V1Serializer::statusToFrontend('belum'));
+
+        $this->assertSame(AttendanceStatus::HADIR, V1Serializer::statusFromFrontend('HADIR'));
+        $this->assertSame(AttendanceStatus::HADIR, V1Serializer::statusFromFrontend('TERLAMBAT'));
+        $this->assertSame(AttendanceStatus::IZIN, V1Serializer::statusFromFrontend('IZIN'));
+        $this->assertSame(AttendanceStatus::SAKIT, V1Serializer::statusFromFrontend('SAKIT'));
+        $this->assertSame(AttendanceStatus::TANPA_KETERANGAN, V1Serializer::statusFromFrontend('ALPA'));
+        $this->assertSame(AttendanceStatus::TANPA_KETERANGAN, V1Serializer::statusFromFrontend('TANPA_KETERANGAN'));
+        $this->assertNull(V1Serializer::statusFromFrontend('UNKNOWN'));
+    }
+
+    public function testSimilarityScoreNormalization(): void
+    {
+        $this->assertSame(0.88, V1Serializer::normalizeSimilarityScore(0.88));
+        $this->assertSame(0.915, V1Serializer::normalizeSimilarityScore(91.5));
+        $this->assertSame(1.0, V1Serializer::normalizeSimilarityScore(150.0));
+        $this->assertSame(0.0, V1Serializer::normalizeSimilarityScore(-0.5));
+    }
+
+    public function testUserSerializationCastsIdsAndDates(): void
+    {
+        $user = [
+            'id'              => 3,
+            'role'            => 'student',
+            'identity_number' => '220101001',
+            'full_name'       => 'Budi Santoso',
+            'email'           => 'budi.demo@hadira.ac.id',
+            'prodi'           => 'Teknik Informatika',
+            'active_semester' => 4,
+            'semester_active' => '4 (Genap 2026/2027)',
+            'class_name'      => 'TI-4A',
+        ];
+        $device = ['device_id' => 'DEV-01'];
+        $face   = [
+            'status'            => 'registered',
+            'is_locked'         => 1,
+            'consent_agreed_at' => '2026-12-15 10:00:00',
+        ];
+
+        $out = V1Serializer::user($user, $device, $face);
+
+        $this->assertSame('3', $out['id']);
+        $this->assertSame('mahasiswa', $out['role']);
+        $this->assertSame('220101001', $out['identifier']);
+        $this->assertSame(4, $out['active_semester']);
+        $this->assertSame('DEV-01', $out['bound_device_id']);
+        $this->assertTrue($out['has_face_profile']);
+        $this->assertTrue($out['face_is_locked']);
+        $this->assertSame('2026-12-15T10:00:00+08:00', $out['face_enrolled_at']);
+    }
+}

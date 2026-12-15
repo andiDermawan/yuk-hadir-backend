@@ -1,0 +1,232 @@
+<?php
+
+namespace App\Controllers\Api\V1;
+
+use App\Libraries\AuthContext;
+use App\Libraries\JwtService;
+use App\Libraries\ServerTime;
+use App\Libraries\V1Serializer;
+use App\Models\FaceProfileModel;
+use App\Models\PersonalAccessTokenModel;
+use App\Models\UserDeviceModel;
+use App\Models\UserModel;
+use CodeIgniter\HTTP\ResponseInterface;
+use Config\Services;
+use Throwable;
+
+class AuthV1Controller extends V1BaseController
+{
+    public function login(): ResponseInterface
+    {
+        $input      = $this->getInput();
+        $identifier = trim((string) ($input['identifier'] ?? $input['identity_number'] ?? $input['nim'] ?? ''));
+        $password   = (string) ($input['password'] ?? '');
+        $deviceId   = trim((string) ($input['device_id'] ?? $this->request->getHeaderLine('X-Device-Id')));
+        $deviceName = trim((string) ($input['device_name'] ?? 'Android Device'));
+
+        if ($identifier === '' || $password === '') {
+            return $this->v1Error('VALIDATION_ERROR', 'NIM/NIDN dan kata sandi wajib diisi.', 422);
+        }
+
+        $user = (new UserModel())->where('identity_number', $identifier)->first();
+        if (! $user || ! password_verify($password, $user['password_hash'])) {
+            return $this->v1Error('INVALID_CREDENTIALS', 'NIM/NIDN atau kata sandi salah.', 401);
+        }
+
+        if ((int) $user['is_active'] !== 1) {
+            return $this->v1Error('ACCOUNT_INACTIVE', 'Akun sedang dinonaktifkan. Hubungi bagian akademik.', 403);
+        }
+
+        $now         = ServerTime::now();
+        $nowDb       = ServerTime::toDb($now);
+        $deviceModel = new UserDeviceModel();
+        $boundDevice = null;
+
+        if ($user['role'] === 'student') {
+            if ($deviceId === '') {
+                return $this->v1Error('DEVICE_ID_REQUIRED', 'ID perangkat wajib dikirim untuk login mahasiswa.', 422);
+            }
+
+            $userActiveDevice = $deviceModel
+                ->where('user_id', (int) $user['id'])
+                ->where('is_active', 1)
+                ->first();
+
+            $deviceOwner = $deviceModel
+                ->where('device_id', $deviceId)
+                ->where('is_active', 1)
+                ->first();
+
+            if ($userActiveDevice && $userActiveDevice['device_id'] !== $deviceId) {
+                return $this->v1Error(
+                    'DEVICE_MISMATCH',
+                    'Akun ini sudah terikat pada perangkat lain. Hubungi admin untuk reset device binding.',
+                    403
+                );
+            }
+
+            if ($deviceOwner && (int) $deviceOwner['user_id'] !== (int) $user['id']) {
+                return $this->v1Error(
+                    'DEVICE_MISMATCH',
+                    'Perangkat ini sudah terikat dengan akun mahasiswa lain (1 HP untuk 1 mahasiswa).',
+                    403
+                );
+            }
+
+            if (! $userActiveDevice) {
+                $newId = $deviceModel->insert([
+                    'user_id'     => (int) $user['id'],
+                    'device_id'   => $deviceId,
+                    'device_name' => $deviceName !== '' ? $deviceName : 'Android Device',
+                    'is_active'   => 1,
+                    'bound_at'    => $nowDb,
+                    'created_at'  => $nowDb,
+                    'updated_at'  => $nowDb,
+                ]);
+                $boundDevice = $deviceModel->find($newId);
+            } else {
+                if ($deviceName !== '' && $userActiveDevice['device_name'] !== $deviceName) {
+                    $deviceModel->update((int) $userActiveDevice['id'], [
+                        'device_name' => $deviceName,
+                        'updated_at'  => $nowDb,
+                    ]);
+                    $userActiveDevice['device_name'] = $deviceName;
+                }
+                $boundDevice = $userActiveDevice;
+            }
+        }
+
+        $jwtService = new JwtService();
+        $jti        = bin2hex(random_bytes(16));
+        $ttl        = $jwtService->getTtl();
+        $expiresAt  = ServerTime::toDb($now->addSeconds($ttl));
+
+        $token = $jwtService->encode([
+            'sub'       => (int) $user['id'],
+            'role'      => $user['role'],
+            'jti'       => $jti,
+            'device_id' => $deviceId !== '' ? $deviceId : null,
+        ], $ttl);
+
+        (new PersonalAccessTokenModel())->insert([
+            'user_id'    => (int) $user['id'],
+            'token_jti'  => $jti,
+            'device_id'  => $deviceId !== '' ? $deviceId : null,
+            'expires_at' => $expiresAt,
+            'created_at' => $nowDb,
+        ]);
+
+        $faceProfile   = (new FaceProfileModel())->where('user_id', (int) $user['id'])->first();
+        $faceEmbedding = $faceProfile && $faceProfile['status'] === 'registered'
+            ? $this->decryptEmbedding($faceProfile['embedding_encrypted'] ?? null)
+            : null;
+
+        return $this->v1Ok([
+            'access_token'     => $token,
+            'user'             => V1Serializer::user($user, $boundDevice, $faceProfile),
+            'face_embedding'   => $faceEmbedding,
+            'campus_locations' => $this->activeCampusLocations(),
+        ]);
+    }
+
+    public function me(): ResponseInterface
+    {
+        $user        = $this->currentUser();
+        $userId      = (int) $user['id'];
+        $device      = (new UserDeviceModel())->where('user_id', $userId)->where('is_active', 1)->first();
+        $faceProfile = (new FaceProfileModel())->where('user_id', $userId)->first();
+        $embedding   = $faceProfile && $faceProfile['status'] === 'registered'
+            ? $this->decryptEmbedding($faceProfile['embedding_encrypted'] ?? null)
+            : null;
+
+        return $this->v1Ok([
+            'user'             => V1Serializer::user($user, $device, $faceProfile),
+            'face_embedding'   => $embedding,
+            'campus_locations' => $this->activeCampusLocations(),
+        ]);
+    }
+
+    public function logout(): ResponseInterface
+    {
+        $jti = AuthContext::jti();
+        if ($jti !== null) {
+            (new PersonalAccessTokenModel())
+                ->where('token_jti', $jti)
+                ->set(['revoked_at' => ServerTime::toDb()])
+                ->update();
+        }
+
+        return $this->v1Ok(['message' => 'Berhasil keluar']);
+    }
+
+    public function enrollFace(): ResponseInterface
+    {
+        $input        = $this->getInput();
+        $modelVersion = trim((string) ($input['model_version'] ?? 'mobilefacenet_v1'));
+        $sampleCount  = (int) ($input['sample_count'] ?? 3);
+        $embedding    = $input['embedding'] ?? null;
+
+        if (! is_array($embedding) || $embedding === []) {
+            return $this->v1Error('INVALID_EMBEDDING', 'Vektor embedding wajah tidak valid.', 400);
+        }
+
+        $cleanVector = [];
+        foreach ($embedding as $val) {
+            if (! is_numeric($val)) {
+                return $this->v1Error('INVALID_EMBEDDING', 'Vektor embedding wajah harus berisi angka.', 400);
+            }
+            $cleanVector[] = (float) $val;
+        }
+
+        $userId    = $this->currentUserId();
+        $faceModel = new FaceProfileModel();
+        $existing  = $faceModel->where('user_id', $userId)->first();
+
+        if ($existing && (int) $existing['is_locked'] === 1 && $existing['status'] === 'registered') {
+            return $this->v1Error(
+                'FACE_LOCKED',
+                'Wajah sudah terdaftar dan terkunci. Hubungi bagian akademik untuk reset.',
+                403
+            );
+        }
+
+        try {
+            $encrypter          = Services::encrypter();
+            $encryptedEmbedding = base64_encode($encrypter->encrypt((string) json_encode($cleanVector)));
+        } catch (Throwable $e) {
+            return $this->v1Error('ENCRYPTION_ERROR', 'Konfigurasi enkripsi server gagal.', 500);
+        }
+
+        $nowDb = ServerTime::toDb();
+        $hash  = hash('sha256', (string) json_encode($cleanVector));
+
+        $data = [
+            'user_id'                 => $userId,
+            'status'                  => 'registered',
+            'consent_agreed_at'       => $nowDb,
+            'model_version'           => $modelVersion,
+            'sample_count'            => max(1, $sampleCount),
+            'face_template_hash'      => $hash,
+            'embedding_encrypted'     => $encryptedEmbedding,
+            'is_locked'               => 1,
+            'reregister_reason'       => null,
+            'reregister_requested_at' => null,
+            'updated_at'              => $nowDb,
+        ];
+
+        if ($existing) {
+            $faceModel->update((int) $existing['id'], $data);
+        } else {
+            $data['created_at'] = $nowDb;
+            $faceModel->insert($data);
+        }
+
+        $user        = $this->currentUser();
+        $device      = (new UserDeviceModel())->where('user_id', $userId)->where('is_active', 1)->first();
+        $faceProfile = $faceModel->where('user_id', $userId)->first();
+
+        return $this->v1Ok([
+            'user' => V1Serializer::user($user, $device, $faceProfile),
+        ]);
+    }
+}

@@ -23,6 +23,7 @@ class AttendanceRecordModel extends Model
         'gps_accuracy_meters',
         'face_similarity_score',
         'liveness_passed',
+        'verification_method',
         'is_manual',
         'note',
         'created_at',

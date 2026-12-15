@@ -6,6 +6,50 @@ use CodeIgniter\Router\RouteCollection;
 $routes->get('/', 'Api\HealthController::index');
 
 $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (RouteCollection $routes): void {
+    // =========================================================================
+    // API v1 (Flutter RemoteApiService Contract: /api/v1/...)
+    // =========================================================================
+    $routes->group('v1', static function (RouteCollection $routes): void {
+        // Public health & server time
+        $routes->get('health', 'HealthController::index');
+        $routes->get('server-time', 'HealthController::serverTime');
+
+        // Public auth
+        $routes->post('auth/login', 'V1\AuthV1Controller::login');
+
+        // Authenticated shared endpoints
+        $routes->group('', ['filter' => 'auth'], static function (RouteCollection $routes): void {
+            $routes->get('me', 'V1\AuthV1Controller::me');
+            $routes->post('auth/logout', 'V1\AuthV1Controller::logout');
+            $routes->get('leaves/(:num)/attachment', 'LeaveController::attachment/$1');
+        });
+
+        // Student endpoints
+        $routes->group('', ['filter' => ['auth', 'role:student']], static function (RouteCollection $routes): void {
+            $routes->post('face/enroll', 'V1\AuthV1Controller::enrollFace');
+            $routes->get('classes/today', 'V1\StudentV1Controller::todayClasses');
+            $routes->post('sessions/(:num)/challenge', 'V1\StudentV1Controller::requestChallenge/$1');
+            $routes->post('sessions/(:num)/attend', 'V1\StudentV1Controller::attendSession/$1');
+            $routes->get('leaves', 'V1\StudentV1Controller::leaves');
+            $routes->post('leaves', 'V1\StudentV1Controller::submitLeave');
+            $routes->get('attendance/history', 'V1\StudentV1Controller::history');
+        });
+
+        // Lecturer endpoints
+        $routes->group('lecturer', ['filter' => ['auth', 'role:lecturer']], static function (RouteCollection $routes): void {
+            $routes->get('classes/today', 'V1\LecturerV1Controller::todayClasses');
+            $routes->post('sessions/open', 'V1\LecturerV1Controller::openSession');
+            $routes->post('sessions/(:num)/close', 'V1\LecturerV1Controller::closeSession/$1');
+            $routes->get('sessions/(:num)/records', 'V1\LecturerV1Controller::sessionRoster/$1');
+            $routes->post('sessions/(:num)/manual-attend', 'V1\LecturerV1Controller::manualAttend/$1');
+            $routes->get('leaves', 'V1\LecturerV1Controller::leaves');
+            $routes->patch('leaves/(:num)/review', 'V1\LecturerV1Controller::reviewLeave/$1');
+        });
+    });
+
+    // =========================================================================
+    // Legacy / Admin / Extended API (/api/...)
+    // =========================================================================
     // Public health & server time
     $routes->get('health', 'HealthController::index');
     $routes->get('server-time', 'HealthController::serverTime');

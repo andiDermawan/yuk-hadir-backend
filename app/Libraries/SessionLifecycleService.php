@@ -133,6 +133,7 @@ class SessionLifecycleService
                 'gps_accuracy_meters'   => null,
                 'face_similarity_score' => null,
                 'liveness_passed'       => 0,
+                'verification_method'   => isset($leaveByStudent[$studentId]) ? 'LEAVE_APPROVED' : 'MANUAL_LECTURER',
                 'is_manual'             => 0,
                 'note'                  => $note,
                 'created_at'            => $nowDb,

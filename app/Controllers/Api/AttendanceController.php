@@ -7,6 +7,7 @@ use App\Libraries\AttendanceStatus;
 use App\Libraries\GeofenceService;
 use App\Libraries\ServerTime;
 use App\Libraries\SessionLifecycleService;
+use App\Libraries\V1Serializer;
 use App\Models\AttendanceChallengeModel;
 use App\Models\AttendanceRecordModel;
 use App\Models\AttendanceSessionModel;
@@ -306,13 +307,15 @@ class AttendanceController extends ApiBaseController
         $similarity     = isset($input['face_similarity_score']) && is_numeric($input['face_similarity_score'])
             ? (float) $input['face_similarity_score']
             : 0.0;
-        $minSimilarity  = (float) env('attendance.minFaceSimilarity', 75);
+        $normSimilarity = V1Serializer::normalizeSimilarityScore($similarity);
+        $minRaw         = (float) env('attendance.minFaceSimilarity', 75);
+        $minNormalized  = $minRaw > 1.0 ? ($minRaw / 100.0) : $minRaw;
 
         $requiredActions  = json_decode((string) $challenge['liveness_actions'], true) ?: [];
         $completedActions = is_array($input['completed_actions'] ?? null) ? $input['completed_actions'] : [];
         $actionsMatch     = array_diff($requiredActions, $completedActions) === [];
 
-        if (! $faceVerified || ! $livenessPassed || ! $actionsMatch || $similarity < $minSimilarity) {
+        if (! $faceVerified || ! $livenessPassed || ! $actionsMatch || $normSimilarity < $minNormalized) {
             $attemptsUsed = (int) $challenge['attempts_used'] + 1;
             $challengeModel->update((int) $challenge['id'], ['attempts_used' => $attemptsUsed]);
             $remaining = max(0, (int) $challenge['max_attempts'] - $attemptsUsed);
@@ -324,7 +327,7 @@ class AttendanceController extends ApiBaseController
                 [
                     'attempts_used'       => $attemptsUsed,
                     'remaining_attempts'  => $remaining,
-                    'min_face_similarity' => $minSimilarity,
+                    'min_face_similarity' => $minNormalized,
                 ]
             );
         }
@@ -344,8 +347,9 @@ class AttendanceController extends ApiBaseController
             'longitude'             => $lng,
             'distance_meters'       => $geo['distance_meters'],
             'gps_accuracy_meters'   => $accuracy,
-            'face_similarity_score' => round($similarity, 2),
+            'face_similarity_score' => $normSimilarity,
             'liveness_passed'       => 1,
+            'verification_method'   => 'FACE_BIOMETRIC',
             'is_manual'             => 0,
             'note'                  => null,
             'created_at'            => $nowDb,
