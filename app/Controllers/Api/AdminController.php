@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Api;
 
+use App\Libraries\FaceResetService;
 use App\Libraries\ServerTime;
 use App\Models\CourseEnrollmentModel;
 use App\Models\CourseModel;
@@ -12,6 +13,7 @@ use App\Models\PersonalAccessTokenModel;
 use App\Models\UserDeviceModel;
 use App\Models\UserModel;
 use CodeIgniter\HTTP\ResponseInterface;
+use DomainException;
 
 /**
  * Academic / Admin operational endpoints referenced by the Flutter UI.
@@ -75,72 +77,115 @@ class AdminController extends ApiBaseController
         return $this->ok(['user_id' => $userId], 'Kata sandi pengguna berhasil direset');
     }
 
+    public function listFaceRequests(): ResponseInterface
+    {
+        $status = trim((string) ($this->request->getGet('status') ?? 'pending_reregistration'));
+        $search = trim((string) ($this->request->getGet('q') ?? ''));
+
+        $requests = FaceResetService::listFaceRequests($status, $search);
+
+        return $this->ok(['requests' => $requests], 'Daftar permintaan reset wajah berhasil diambil');
+    }
+
+    public function listFaceAuditLogs(): ResponseInterface
+    {
+        $limit = max(1, min(200, (int) ($this->request->getGet('limit') ?? 50)));
+
+        return $this->ok([
+            'logs' => FaceResetService::recentLogs($limit),
+        ], 'Log audit reset wajah berhasil diambil');
+    }
+
     public function approveFaceReregistration(int $userId): ResponseInterface
     {
-        $faceModel = new FaceProfileModel();
-        $profile   = $faceModel->where('user_id', $userId)->first();
-        if (! $profile) {
+        $input = $this->getInput();
+        $note  = isset($input['note']) ? trim((string) $input['note']) : null;
+
+        try {
+            $result = FaceResetService::approve($userId, $this->currentUserId(), $note);
+        } catch (DomainException $e) {
             return $this->failResponse('Profil wajah tidak ditemukan.', 404, 'FACE_PROFILE_NOT_FOUND');
         }
 
-        $nowDb = ServerTime::toDb();
-        $faceModel->update((int) $profile['id'], [
-            'status'      => 'unregistered',
-            'is_locked'   => 0,
-            'approved_by' => $this->currentUserId(),
-            'approved_at' => $nowDb,
-            'updated_at'  => $nowDb,
-        ]);
+        return $this->ok($result, 'Permintaan daftar ulang wajah disetujui');
+    }
 
-        return $this->ok([
-            'user_id'     => $userId,
-            'status'      => 'unregistered',
-            'is_locked'   => false,
-            'approved_at' => $nowDb,
-        ], 'Permintaan daftar ulang wajah disetujui');
+    public function rejectFaceReregistration(int $userId): ResponseInterface
+    {
+        $input = $this->getInput();
+        $note  = trim((string) ($input['note'] ?? $input['reason'] ?? ''));
+
+        if (strlen($note) < 3) {
+            return $this->failResponse('Catatan penolakan minimal 3 karakter.', 422, 'VALIDATION_ERROR');
+        }
+
+        try {
+            $result = FaceResetService::reject($userId, $this->currentUserId(), $note);
+        } catch (DomainException $e) {
+            if ($e->getMessage() === 'NOT_PENDING') {
+                return $this->failResponse(
+                    'Pengguna ini tidak memiliki permintaan daftar ulang yang menunggu.',
+                    409,
+                    'NOT_PENDING'
+                );
+            }
+
+            return $this->failResponse('Profil wajah tidak ditemukan.', 404, 'FACE_PROFILE_NOT_FOUND');
+        }
+
+        return $this->ok($result, 'Permintaan daftar ulang wajah ditolak');
     }
 
     public function deleteFaceProfile(int $userId): ResponseInterface
     {
-        $faceModel = new FaceProfileModel();
-        $profile   = $faceModel->where('user_id', $userId)->first();
-        if (! $profile) {
+        $input = $this->getInput();
+        $note  = isset($input['note']) ? trim((string) $input['note']) : null;
+
+        try {
+            $result = FaceResetService::deleteBiometric($userId, $this->currentUserId(), $note);
+        } catch (DomainException $e) {
             return $this->failResponse('Profil wajah tidak ditemukan.', 404, 'FACE_PROFILE_NOT_FOUND');
         }
 
-        $nowDb = ServerTime::toDb();
-        $faceModel->update((int) $profile['id'], [
-            'status'              => 'deleted',
-            'is_locked'           => 0,
-            'face_template_hash'  => null,
-            'embedding_encrypted' => null,
-            'model_version'       => null,
-            'approved_by'         => $this->currentUserId(),
-            'approved_at'         => $nowDb,
-            'updated_at'          => $nowDb,
-        ]);
-
-        return $this->ok(['user_id' => $userId, 'status' => 'deleted'], 'Data biometrik wajah berhasil dihapus');
+        return $this->ok($result, 'Data biometrik wajah berhasil dihapus');
     }
 
     public function listUsers(): ResponseInterface
     {
-        $role  = trim((string) ($this->request->getGet('role') ?? ''));
-        $model = new UserModel();
+        $role    = trim((string) ($this->request->getGet('role') ?? ''));
+        $search  = trim((string) ($this->request->getGet('q') ?? ''));
+        $db      = db_connect();
+        $builder = $db->table('users u')
+            ->select('u.*, fp.status AS face_status, fp.is_locked AS face_is_locked, ud.device_id AS bound_device_id')
+            ->join('face_profiles fp', 'fp.user_id = u.id', 'left')
+            ->join('user_devices ud', 'ud.user_id = u.id AND ud.is_active = 1', 'left')
+            ->orderBy('u.id', 'ASC');
+
         if ($role !== '') {
-            $model->where('role', $role);
+            $builder->where('u.role', $role);
         }
 
-        $rows = $model->orderBy('id', 'ASC')->findAll();
+        if ($search !== '') {
+            $builder->groupStart()
+                ->like('u.identity_number', $search)
+                ->orLike('u.full_name', $search)
+                ->groupEnd();
+        }
+
+        $rows  = $builder->get()->getResultArray();
         $users = array_map(static fn (array $u): array => [
             'id'              => (int) $u['id'],
             'identity_number' => $u['identity_number'],
             'role'            => $u['role'],
             'full_name'       => $u['full_name'],
+            'email'           => $u['email'],
             'prodi'           => $u['prodi'],
             'semester_active' => $u['semester_active'],
             'class_name'      => $u['class_name'],
             'is_active'       => (bool) $u['is_active'],
+            'bound_device_id' => $u['bound_device_id'],
+            'face_status'     => $u['face_status'] ?? ($u['role'] === 'student' ? 'unregistered' : null),
+            'face_is_locked'  => (bool) ($u['face_is_locked'] ?? false),
         ], $rows);
 
         return $this->ok(['users' => $users], 'Daftar pengguna berhasil diambil');

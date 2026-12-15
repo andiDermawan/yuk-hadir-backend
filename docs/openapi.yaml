@@ -1154,3 +1154,51 @@ paths:
       responses:
         "200":
           description: Notifikasi ditandai dibaca
+  /api/admin/face-requests:
+    get:
+      tags: [Admin]
+      summary: Daftar profil & permintaan daftar ulang wajah
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_reregistration, all, registered, unregistered, deleted]
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Daftar permintaan reset wajah
+  /api/admin/face-audit-logs:
+    get:
+      tags: [Admin]
+      summary: Riwayat audit reset & penghapusan biometrik wajah
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+      responses:
+        "200":
+          description: Log audit wajah
+  /api/admin/face-requests/{userId}/reject:
+    post:
+      tags: [Admin]
+      summary: Tolak permintaan daftar ulang wajah mahasiswa
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 3 }
+      responses:
+        "200":
+          description: Permintaan ditolak

@@ -134,12 +134,16 @@ $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (R
         $routes->post('leaves/(:num)/review', 'LecturerController::reviewLeave/$1');
     });
 
-    // Admin / Bagian Akademik endpoints
+    // Admin / Bagian Akademik API endpoints
     $routes->group('admin', ['filter' => ['auth', 'role:admin']], static function (RouteCollection $routes): void {
+        $routes->get('face-requests', 'AdminController::listFaceRequests');
+        $routes->get('face-audit-logs', 'AdminController::listFaceAuditLogs');
+        $routes->post('face-requests/(:num)/approve', 'AdminController::approveFaceReregistration/$1');
+        $routes->post('face-requests/(:num)/reject', 'AdminController::rejectFaceReregistration/$1');
+        $routes->delete('users/(:num)/face', 'AdminController::deleteFaceProfile/$1');
+
         $routes->post('users/(:num)/reset-device', 'AdminController::resetDevice/$1');
         $routes->post('users/(:num)/reset-password', 'AdminController::resetPassword/$1');
-        $routes->post('face-requests/(:num)/approve', 'AdminController::approveFaceReregistration/$1');
-        $routes->delete('users/(:num)/face', 'AdminController::deleteFaceProfile/$1');
 
         $routes->get('users', 'AdminController::listUsers');
         $routes->post('users', 'AdminController::createUser');
@@ -149,5 +153,34 @@ $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (R
         $routes->post('courses', 'AdminController::createCourse');
         $routes->post('courses/(:num)/enrollments', 'AdminController::enrollStudent/$1');
         $routes->post('courses/(:num)/schedules', 'AdminController::createSchedule/$1');
+    });
+});
+
+// =========================================================================
+// CodeIgniter Web Admin Panel (/admin/...)
+// =========================================================================
+$routes->group('admin', ['namespace' => 'App\Controllers\Admin'], static function (RouteCollection $routes): void {
+    $routes->get('login', 'AdminAuthController::loginForm');
+    $routes->post('login', 'AdminAuthController::loginSubmit', ['filter' => ['csrf', 'throttle:login,10,60']]);
+
+    $routes->group('', ['filter' => ['admin_web', 'csrf']], static function (RouteCollection $routes): void {
+        $routes->get('/', 'DashboardController::index');
+        $routes->post('logout', 'AdminAuthController::logout');
+
+        $routes->get('face-requests', 'FaceRequestController::index');
+        $routes->post('face-requests/(:num)/approve', 'FaceRequestController::approve/$1');
+        $routes->post('face-requests/(:num)/reject', 'FaceRequestController::reject/$1');
+        $routes->post('face-requests/(:num)/delete', 'FaceRequestController::delete/$1');
+
+        $routes->get('users', 'UserManagementController::index');
+        $routes->post('users', 'UserManagementController::create');
+        $routes->post('users/(:num)/reset-device', 'UserManagementController::resetDevice/$1');
+        $routes->post('users/(:num)/reset-password', 'UserManagementController::resetPassword/$1');
+
+        $routes->get('academics', 'MasterDataController::index');
+        $routes->post('locations', 'MasterDataController::createLocation');
+        $routes->post('courses', 'MasterDataController::createCourse');
+        $routes->post('courses/(:num)/enroll', 'MasterDataController::enrollStudent/$1');
+        $routes->post('courses/(:num)/schedule', 'MasterDataController::createSchedule/$1');
     });
 });

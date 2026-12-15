@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Api;
 
+use App\Libraries\FaceResetService;
 use App\Libraries\ServerTime;
 use App\Models\FaceProfileModel;
 use CodeIgniter\HTTP\ResponseInterface;
@@ -157,12 +158,23 @@ class FaceController extends ApiBaseController
             return $this->failResponse('Wajah belum terdaftar, silakan langsung daftar.', 400, 'FACE_NOT_REGISTERED');
         }
 
+        if ($existing['status'] === 'pending_reregistration') {
+            return $this->failResponse(
+                'Permintaan daftar ulang wajah Anda masih menunggu persetujuan bagian akademik.',
+                409,
+                'ALREADY_PENDING'
+            );
+        }
+
+        $previousStatus = (string) $existing['status'];
         $faceModel->update((int) $existing['id'], [
             'status'                  => 'pending_reregistration',
             'reregister_reason'       => $reason,
             'reregister_requested_at' => $nowDb,
             'updated_at'              => $nowDb,
         ]);
+
+        FaceResetService::recordRequest($userId, $previousStatus, $reason);
 
         return $this->ok([
             'status'                  => 'pending_reregistration',

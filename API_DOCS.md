@@ -159,11 +159,20 @@ Password untuk semua akun demo: `password123`
 
 Selain `/api/v1/...`, endpoint berikut tetap tersedia di prefix `/api`:
 - **Admin / Bagian Akademik (`role: admin`)**:
+  - `GET /api/admin/face-requests?status=pending_reregistration&q=...` — Daftar pengajuan daftar ulang / profil wajah
+  - `GET /api/admin/face-audit-logs?limit=50` — Riwayat audit reset wajah
+  - `POST /api/admin/face-requests/{userId}/approve` — Setujui daftar ulang wajah (hapus embedding lama, kirim notifikasi, catat audit log)
+  - `POST /api/admin/face-requests/{userId}/reject` — Tolak daftar ulang wajah (`note` min 3 karakter, kembalikan status `registered`, kirim notifikasi, catat audit log)
+  - `DELETE /api/admin/users/{userId}/face` — Hapus data biometrik wajah & catat audit log
   - `POST /api/admin/users/{userId}/reset-device` — Reset device binding mahasiswa
   - `POST /api/admin/users/{userId}/reset-password` — Reset kata sandi
-  - `POST /api/admin/face-requests/{userId}/approve` — Setujui daftar ulang wajah (`face_is_locked = false`)
-  - `DELETE /api/admin/users/{userId}/face` — Hapus data biometrik wajah
   - `GET/POST /api/admin/users`, `GET/POST /api/admin/locations`, `GET/POST /api/admin/courses`, `POST /api/admin/courses/{courseId}/enrollments`, `POST /api/admin/courses/{courseId}/schedules`
+- **Panel Web Admin CI4 (`/admin`)**:
+  - `GET/POST /admin/login` — Login sesi web admin (`ADMIN01` / `password123`)
+  - `GET /admin` — Dashboard ringkasan & log audit biometrik terbaru
+  - `GET /admin/face-requests` — Review pengajuan reset wajah (Setujui / Tolak / Hapus + Log Audit)
+  - `GET /admin/users` — Manajemen pengguna, tambah akun, reset perangkat HP (`DEVICE_MISMATCH`), & reset sandi
+  - `GET /admin/academics` — Kelola lokasi geofence, mata kuliah, pendaftaran mahasiswa, & jadwal kuliah
 - **Akun & Notifikasi (`/api/...`)**:
   - `POST /api/auth/change-password`, `PATCH /api/me/settings`, `GET /api/notifications`, `PATCH /api/notifications/{id}/read`, `GET /api/locations`
 

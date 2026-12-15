@@ -3,6 +3,7 @@
 namespace App\Controllers\Api\V1;
 
 use App\Libraries\AuthContext;
+use App\Libraries\FaceResetService;
 use App\Libraries\JwtService;
 use App\Libraries\ServerTime;
 use App\Libraries\V1Serializer;
@@ -346,7 +347,16 @@ class AuthV1Controller extends V1BaseController
             );
         }
 
-        $nowDb = ServerTime::toDb();
+        if ($existing['status'] === 'pending_reregistration') {
+            return $this->v1Error(
+                'ALREADY_PENDING',
+                'Permintaan daftar ulang wajah Anda masih menunggu persetujuan bagian akademik.',
+                409
+            );
+        }
+
+        $previousStatus = (string) $existing['status'];
+        $nowDb          = ServerTime::toDb();
         $faceModel->update((int) $existing['id'], [
             'status'                  => 'pending_reregistration',
             'reregister_reason'       => $reason,
@@ -354,7 +364,10 @@ class AuthV1Controller extends V1BaseController
             'updated_at'              => $nowDb,
         ]);
 
+        FaceResetService::recordRequest($userId, $previousStatus, $reason);
+
         return $this->v1Ok([
+            'status'  => 'pending_reregistration',
             'message' => 'Permintaan daftar ulang wajah berhasil dikirim ke bagian akademik.',
         ]);
     }

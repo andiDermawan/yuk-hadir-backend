@@ -96,6 +96,7 @@ class V1Serializer
             'bound_device_id'  => $activeDevice['device_id'] ?? null,
             'has_face_profile' => $hasFace,
             'face_is_locked'   => $faceProfile ? (bool) $faceProfile['is_locked'] : false,
+            'face_status'      => $faceProfile['status'] ?? 'unregistered',
             'face_enrolled_at' => $hasFace ? self::iso($faceProfile['consent_agreed_at'] ?? null) : null,
         ];
     }

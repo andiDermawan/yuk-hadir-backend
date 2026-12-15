@@ -106,6 +106,7 @@ final class V1SerializerTest extends CIUnitTestCase
         $this->assertSame('DEV-01', $out['bound_device_id']);
         $this->assertTrue($out['has_face_profile']);
         $this->assertTrue($out['face_is_locked']);
+        $this->assertSame('registered', $out['face_status']);
         $this->assertSame('2026-12-15T10:00:00+08:00', $out['face_enrolled_at']);
     }
 
@@ -126,6 +127,7 @@ final class V1SerializerTest extends CIUnitTestCase
         ]);
         $this->assertTrue($pending['has_face_profile']);
         $this->assertTrue($pending['face_is_locked']);
+        $this->assertSame('pending_reregistration', $pending['face_status']);
         $this->assertSame('220101001@yukhadir.ac.id', $pending['email']);
 
         $unregistered = V1Serializer::user($user, null, [
@@ -134,6 +136,7 @@ final class V1SerializerTest extends CIUnitTestCase
         ]);
         $this->assertFalse($unregistered['has_face_profile']);
         $this->assertFalse($unregistered['face_is_locked']);
+        $this->assertSame('unregistered', $unregistered['face_status']);
 
         $deleted = V1Serializer::user($user, null, [
             'status'    => 'deleted',
@@ -141,6 +144,7 @@ final class V1SerializerTest extends CIUnitTestCase
         ]);
         $this->assertFalse($deleted['has_face_profile']);
         $this->assertFalse($deleted['face_is_locked']);
+        $this->assertSame('deleted', $deleted['face_status']);
     }
 
     public function testNotificationSerialization(): void
