@@ -67,3 +67,13 @@
 #--------------------------------------------------------------------
 
 # logger.threshold = 4
+
+#--------------------------------------------------------------------
+# JWT & ATTENDANCE
+#--------------------------------------------------------------------
+
+# jwt.secret = 'change-this-to-a-strong-64-char-random-secret-in-production'
+# jwt.ttl = 86400
+# attendance.minFaceSimilarity = 75
+# attendance.challengeTtlSeconds = 60
+# attendance.maxVerifyAttempts = 3
