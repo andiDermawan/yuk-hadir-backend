@@ -9,6 +9,7 @@ RUN composer install \
     --no-progress \
     --prefer-dist \
     --optimize-autoloader \
+    --ignore-platform-req=ext-intl \
     --no-scripts
 
 # Stage 2: Production PHP 8.3 + Apache runtime
