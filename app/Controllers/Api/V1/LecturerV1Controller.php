@@ -283,7 +283,7 @@ class LecturerV1Controller extends V1BaseController
             ->first();
 
         $previousStatus = $existing['status'] ?? null;
-        $isLate         = ($dbStatus === AttendanceStatus::HADIR && $nowDb > $session['on_time_deadline_at']) ? 1 : 0;
+        $isLate         = strtoupper(trim($rawStatus)) === 'TERLAMBAT' ? 1 : 0;
 
         if ($existing) {
             $recordId = (int) $existing['id'];

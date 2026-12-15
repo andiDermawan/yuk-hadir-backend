@@ -381,17 +381,19 @@ class StudentV1Controller extends V1BaseController
                 $cid           = (int) $course['id'];
                 $totalMeetings = $sessionModel->where('course_id', $cid)->countAllResults();
 
-                $hadir = 0;
-                $sakit = 0;
-                $izin  = 0;
-                $alpa  = 0;
+                $hadir     = 0;
+                $terlambat = 0;
+                $sakit     = 0;
+                $izin      = 0;
+                $alpa      = 0;
 
                 foreach ($rows as $r) {
                     if ((int) $r['course_id'] !== $cid) {
                         continue;
                     }
+                    $isLate = (int) ($r['is_late'] ?? 0) === 1;
                     match ($r['status']) {
-                        AttendanceStatus::HADIR            => $hadir++,
+                        AttendanceStatus::HADIR            => $isLate ? $terlambat++ : $hadir++,
                         AttendanceStatus::SAKIT            => $sakit++,
                         AttendanceStatus::IZIN             => $izin++,
                         AttendanceStatus::TANPA_KETERANGAN => $alpa++,
@@ -404,7 +406,7 @@ class StudentV1Controller extends V1BaseController
                     'course_name'     => (string) $course['name'],
                     'total_meetings'  => $totalMeetings,
                     'hadir_count'     => $hadir,
-                    'terlambat_count' => 0,
+                    'terlambat_count' => $terlambat,
                     'sakit_count'     => $sakit,
                     'izin_count'      => $izin,
                     'alpa_count'      => $alpa,

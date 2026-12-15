@@ -17,10 +17,10 @@ class V1Serializer
         };
     }
 
-    public static function statusToFrontend(string $dbStatus): string
+    public static function statusToFrontend(string $dbStatus, bool $isLate = false): string
     {
         return match (strtolower($dbStatus)) {
-            AttendanceStatus::HADIR            => 'HADIR',
+            AttendanceStatus::HADIR            => $isLate ? 'TERLAMBAT' : 'HADIR',
             AttendanceStatus::IZIN             => 'IZIN',
             AttendanceStatus::SAKIT            => 'SAKIT',
             AttendanceStatus::TANPA_KETERANGAN => 'ALPA',
@@ -176,7 +176,7 @@ class V1Serializer
                 ? self::session($session, $sessionLocation)
                 : null,
             'my_attendance_status'   => $myRecord !== null
-                ? self::statusToFrontend((string) $myRecord['status'])
+                ? self::statusToFrontend((string) $myRecord['status'], (int) ($myRecord['is_late'] ?? 0) === 1)
                 : 'BELUM_ABSEN',
             'my_recorded_at'         => $myRecord !== null
                 ? self::iso((string) $myRecord['recorded_at'])
@@ -206,7 +206,7 @@ class V1Serializer
             'course_name'      => (string) $row['course_name'],
             'meeting_label'    => 'Pertemuan ' . (int) $row['meeting_number'],
             'location_name'    => trim($row['building_name'] . ' · ' . $row['room_name']),
-            'status'           => self::statusToFrontend((string) $row['status']),
+            'status'           => self::statusToFrontend((string) $row['status'], (int) ($row['is_late'] ?? 0) === 1),
             'method'           => $method,
             'recorded_at'      => (string) self::iso((string) $row['recorded_at']),
             'similarity_score' => $score,
@@ -239,7 +239,9 @@ class V1Serializer
             'nim'              => (string) $student['identity_number'],
             'full_name'        => (string) $student['full_name'],
             'class_group'      => (string) ($student['class_name'] ?? '-'),
-            'status'           => $record !== null ? self::statusToFrontend((string) $record['status']) : 'BELUM_ABSEN',
+            'status'           => $record !== null
+                ? self::statusToFrontend((string) $record['status'], (int) ($record['is_late'] ?? 0) === 1)
+                : 'BELUM_ABSEN',
             'method'           => $method,
             'similarity_score' => $score,
             'distance_meters'  => ($record !== null && $record['distance_meters'] !== null) ? (float) $record['distance_meters'] : null,

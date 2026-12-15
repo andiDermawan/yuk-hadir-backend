@@ -19,6 +19,7 @@ final class V1SerializerTest extends CIUnitTestCase
     public function testStatusMappingBetweenDbAndFrontend(): void
     {
         $this->assertSame('HADIR', V1Serializer::statusToFrontend(AttendanceStatus::HADIR));
+        $this->assertSame('TERLAMBAT', V1Serializer::statusToFrontend(AttendanceStatus::HADIR, true));
         $this->assertSame('IZIN', V1Serializer::statusToFrontend(AttendanceStatus::IZIN));
         $this->assertSame('SAKIT', V1Serializer::statusToFrontend(AttendanceStatus::SAKIT));
         $this->assertSame('ALPA', V1Serializer::statusToFrontend(AttendanceStatus::TANPA_KETERANGAN));
@@ -31,6 +32,41 @@ final class V1SerializerTest extends CIUnitTestCase
         $this->assertSame(AttendanceStatus::TANPA_KETERANGAN, V1Serializer::statusFromFrontend('ALPA'));
         $this->assertSame(AttendanceStatus::TANPA_KETERANGAN, V1Serializer::statusFromFrontend('TANPA_KETERANGAN'));
         $this->assertNull(V1Serializer::statusFromFrontend('UNKNOWN'));
+    }
+
+    public function testLateFlagMapsToTerlambatInRecordAndRoster(): void
+    {
+        $rec = V1Serializer::attendanceRecord([
+            'id'                    => 10,
+            'session_id'            => 4,
+            'course_code'           => 'TI-501',
+            'course_name'           => 'Pemrograman Mobile',
+            'meeting_number'        => 13,
+            'building_name'         => 'Gedung Teknik',
+            'room_name'             => 'Lab 1',
+            'status'                => AttendanceStatus::HADIR,
+            'is_late'               => 1,
+            'verification_method'   => 'FACE_BIOMETRIC',
+            'recorded_at'           => '2026-12-15 08:25:00',
+            'face_similarity_score' => 0.88,
+            'distance_meters'       => 20.0,
+        ]);
+        $this->assertSame('TERLAMBAT', $rec['status']);
+
+        $roster = V1Serializer::rosterItem(
+            ['id' => 5, 'identity_number' => '2201001', 'full_name' => 'Budi', 'class_name' => 'A'],
+            [
+                'status'                => AttendanceStatus::HADIR,
+                'is_late'               => 1,
+                'verification_method'   => 'MANUAL_LECTURER',
+                'is_manual'             => 1,
+                'face_similarity_score' => null,
+                'distance_meters'       => null,
+                'note'                  => 'Terlambat',
+                'recorded_at'           => '2026-12-15 08:25:00',
+            ]
+        );
+        $this->assertSame('TERLAMBAT', $roster['status']);
     }
 
     public function testSimilarityScoreNormalization(): void

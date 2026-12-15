@@ -37,6 +37,14 @@ class AuthV1Controller extends V1BaseController
             return $this->v1Error('ACCOUNT_INACTIVE', 'Akun sedang dinonaktifkan. Hubungi bagian akademik.', 403);
         }
 
+        if ($user['role'] === 'admin') {
+            return $this->v1Error(
+                'ROLE_NOT_SUPPORTED',
+                'Akun admin hanya dapat digunakan melalui panel administrasi, bukan aplikasi mobile.',
+                403
+            );
+        }
+
         $now         = ServerTime::now();
         $nowDb       = ServerTime::toDb($now);
         $deviceModel = new UserDeviceModel();
