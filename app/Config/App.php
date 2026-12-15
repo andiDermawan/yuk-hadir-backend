@@ -215,5 +215,18 @@ class App extends BaseConfig
         if (env('app.forceGlobalSecureRequests') === null && env('FORCE_HTTPS') !== null) {
             $this->forceGlobalSecureRequests = filter_var(env('FORCE_HTTPS'), FILTER_VALIDATE_BOOLEAN);
         }
+
+        if ($this->proxyIPs === []) {
+            $rawProxies = trim((string) env('TRUSTED_PROXIES', ''));
+            $proxies    = $rawProxies !== ''
+                ? array_values(array_filter(array_map('trim', explode(',', $rawProxies))))
+                : (filter_var(env('RENDER'), FILTER_VALIDATE_BOOLEAN)
+                    ? ['127.0.0.1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10']
+                    : []);
+
+            foreach ($proxies as $cidr) {
+                $this->proxyIPs[$cidr] = 'X-Forwarded-For';
+            }
+        }
     }
 }
