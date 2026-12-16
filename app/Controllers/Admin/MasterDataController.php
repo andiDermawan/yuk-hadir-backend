@@ -202,6 +202,13 @@ class MasterDataController extends AdminBaseController
             'updated_at'  => $nowDb,
         ]);
 
+        if ((string) $this->request->getPost('set_as_default') === '1') {
+            (new CourseModel())->update($courseId, [
+                'default_location_id' => $locationId,
+                'updated_at'          => $nowDb,
+            ]);
+        }
+
         return redirect()->back()->with('success', 'Jadwal kuliah untuk ' . $course['name'] . ' berhasil ditambahkan.');
     }
 

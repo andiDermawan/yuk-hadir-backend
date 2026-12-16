@@ -73,16 +73,6 @@
                     <button
                       type="button"
                       class="btn btn-sm btn-outline"
-                      data-modal-open="edit-course-location-modal"
-                      data-action="<?= site_url('admin/courses/' . (int) $c['id'] . '/default-location') ?>"
-                      data-target-label="<?= esc($c['name'] . ' (' . $c['class_name'] . ')') ?>"
-                      data-default-location-id="<?= (int) ($c['default_location_id'] ?? 0) ?>"
-                    >
-                      Ubah Lokasi
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-outline"
                       data-modal-open="enroll-modal"
                       data-action="<?= site_url('admin/courses/' . (int) $c['id'] . '/enroll') ?>"
                       data-target-label="<?= esc($c['name'] . ' (' . $c['class_name'] . ')') ?>"
@@ -313,30 +303,14 @@
             <option value="<?= (int) $loc['id'] ?>"><?= esc($loc['building_name'] . ' · ' . $loc['room_name']) ?></option>
           <?php endforeach; ?>
         </select>
+        <label class="checkbox-inline" style="margin-top: 8px; display: flex; align-items: center; gap: 8px; font-weight: 400;">
+          <input type="checkbox" name="set_as_default" value="1" checked>
+          <span>Jadikan juga sebagai lokasi default mata kuliah</span>
+        </label>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" data-modal-close>Batal</button>
         <button type="submit" class="btn btn-primary">Simpan Jadwal</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="edit-course-location-modal" class="admin-modal" aria-labelledby="edit-course-loc-title">
-    <h1 id="edit-course-loc-title">Ubah Lokasi Default Mata Kuliah</h1>
-    <p class="modal-desc">Kelas: <strong data-modal-target></strong></p>
-    <form method="post" action="" data-modal-form data-prevent-double-submit>
-      <?= csrf_field() ?>
-      <div class="field">
-        <label for="edit-crs-loc">Lokasi Default <span aria-hidden="true">*</span></label>
-        <select id="edit-crs-loc" name="default_location_id" required>
-          <?php foreach ($locations as $loc): ?>
-            <option value="<?= (int) $loc['id'] ?>"><?= esc($loc['building_name'] . ' · ' . $loc['room_name']) ?></option>
-          <?php endforeach; ?>
-        </select>
-      </div>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-outline" data-modal-close>Batal</button>
-        <button type="submit" class="btn btn-primary">Simpan Lokasi</button>
       </div>
     </form>
   </dialog>
