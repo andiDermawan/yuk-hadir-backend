@@ -180,6 +180,10 @@ class MasterDataController extends AdminBaseController
             return redirect()->back()->with('error', 'Hari, jam mulai/selesai, dan lokasi ruangan wajib diisi.');
         }
 
+        if (! (new LocationModel())->find($locationId)) {
+            return redirect()->back()->with('error', 'Lokasi ruangan tidak ditemukan.');
+        }
+
         if (strlen($startTime) === 5) {
             $startTime .= ':00';
         }
@@ -199,5 +203,80 @@ class MasterDataController extends AdminBaseController
         ]);
 
         return redirect()->back()->with('success', 'Jadwal kuliah untuk ' . $course['name'] . ' berhasil ditambahkan.');
+    }
+
+    public function updateCourseLocation(int $courseId): RedirectResponse
+    {
+        $courseModel = new CourseModel();
+        $course      = $courseModel->find($courseId);
+        if (! $course) {
+            return redirect()->back()->with('error', 'Mata kuliah tidak ditemukan.');
+        }
+
+        $locationId = (int) $this->request->getPost('default_location_id');
+        $location   = $locationId > 0 ? (new LocationModel())->find($locationId) : null;
+        if (! $location) {
+            return redirect()->back()->with('error', 'Lokasi default tidak valid.');
+        }
+
+        $courseModel->update($courseId, [
+            'default_location_id' => $locationId,
+            'updated_at'          => ServerTime::toDb(),
+        ]);
+
+        return redirect()->back()->with('success', 'Lokasi default ' . $course['name'] . ' diubah ke ' . $location['building_name'] . ' · ' . $location['room_name'] . '.');
+    }
+
+    public function updateSchedule(int $scheduleId): RedirectResponse
+    {
+        $scheduleModel = new CourseScheduleModel();
+        $schedule      = $scheduleModel->find($scheduleId);
+        if (! $schedule) {
+            return redirect()->back()->with('error', 'Jadwal kuliah tidak ditemukan.');
+        }
+
+        $dow        = (int) $this->request->getPost('day_of_week');
+        $startTime  = trim((string) $this->request->getPost('start_time'));
+        $endTime    = trim((string) $this->request->getPost('end_time'));
+        $locationId = (int) $this->request->getPost('location_id');
+
+        if ($dow < 1 || $dow > 7 || $startTime === '' || $endTime === '' || $locationId <= 0) {
+            return redirect()->back()->with('error', 'Hari, jam mulai/selesai, dan lokasi ruangan wajib diisi.');
+        }
+
+        $location = (new LocationModel())->find($locationId);
+        if (! $location) {
+            return redirect()->back()->with('error', 'Lokasi ruangan tidak ditemukan.');
+        }
+
+        if (strlen($startTime) === 5) {
+            $startTime .= ':00';
+        }
+        if (strlen($endTime) === 5) {
+            $endTime .= ':00';
+        }
+
+        $scheduleModel->update($scheduleId, [
+            'day_of_week' => $dow,
+            'start_time'  => $startTime,
+            'end_time'    => $endTime,
+            'location_id' => $locationId,
+            'updated_at'  => ServerTime::toDb(),
+        ]);
+
+        return redirect()->back()->with('success', 'Jadwal kuliah berhasil diperbarui ke ' . $location['building_name'] . ' · ' . $location['room_name'] . '.');
+    }
+
+    public function deleteSchedule(int $scheduleId): RedirectResponse
+    {
+        $scheduleModel = new CourseScheduleModel();
+        $schedule      = $scheduleModel->find($scheduleId);
+        if (! $schedule) {
+            return redirect()->back()->with('error', 'Jadwal kuliah tidak ditemukan.');
+        }
+
+        $scheduleModel->delete($scheduleId);
+
+        return redirect()->back()->with('success', 'Jadwal kuliah berhasil dihapus.');
     }
 }

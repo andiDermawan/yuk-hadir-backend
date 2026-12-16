@@ -51,7 +51,7 @@
           <thead>
             <tr>
               <th>Mata Kuliah</th>
-              <th>Dosen</th>
+              <th>Dosen &amp; Lokasi Default</th>
               <th>Mahasiswa</th>
               <th>Aksi</th>
             </tr>
@@ -63,10 +63,23 @@
                   <?= esc($c['name']) ?><br>
                   <span class="hint mono"><?= esc($c['code']) ?> · Kelas <?= esc($c['class_name']) ?></span>
                 </th>
-                <td data-label="Dosen"><?= esc($c['lecturer_name']) ?></td>
+                <td data-label="Dosen &amp; Lokasi">
+                  <?= esc($c['lecturer_name']) ?><br>
+                  <span class="hint"><?= ! empty($c['building_name']) ? esc($c['building_name'] . ' · ' . $c['room_name']) : 'Belum ada lokasi default' ?></span>
+                </td>
                 <td data-label="Mahasiswa"><span class="pill pill-neutral"><?= (int) $c['enrolled_count'] ?> mhs</span></td>
                 <td data-label="Aksi">
                   <div class="btn-group">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-outline"
+                      data-modal-open="edit-course-location-modal"
+                      data-action="<?= site_url('admin/courses/' . (int) $c['id'] . '/default-location') ?>"
+                      data-target-label="<?= esc($c['name'] . ' (' . $c['class_name'] . ')') ?>"
+                      data-default-location-id="<?= (int) ($c['default_location_id'] ?? 0) ?>"
+                    >
+                      Ubah Lokasi
+                    </button>
                     <button
                       type="button"
                       class="btn btn-sm btn-outline"
@@ -82,6 +95,7 @@
                       data-modal-open="schedule-modal"
                       data-action="<?= site_url('admin/courses/' . (int) $c['id'] . '/schedule') ?>"
                       data-target-label="<?= esc($c['name'] . ' (' . $c['class_name'] . ')') ?>"
+                      data-location-id="<?= (int) ($c['default_location_id'] ?? 0) ?>"
                     >
                       + Jadwal
                     </button>
@@ -110,18 +124,44 @@
             <th>Mata Kuliah</th>
             <th>Jam</th>
             <th>Lokasi</th>
+            <th>Aksi</th>
           </tr>
         </thead>
         <tbody>
           <?php foreach ($schedules as $sch): ?>
+            <?php
+              $startHm = substr((string) $sch['start_time'], 0, 5);
+              $endHm   = substr((string) $sch['end_time'], 0, 5);
+            ?>
             <tr>
               <th><?= esc($dayNames[(int) $sch['day_of_week']] ?? '-') ?></th>
               <td data-label="Mata Kuliah">
                 <?= esc($sch['course_name']) ?>
                 <span class="hint mono">(<?= esc($sch['course_code']) ?> · <?= esc($sch['class_name']) ?>)</span>
               </td>
-              <td data-label="Jam" class="mono"><?= esc(substr($sch['start_time'], 0, 5)) ?> - <?= esc(substr($sch['end_time'], 0, 5)) ?></td>
+              <td data-label="Jam" class="mono"><?= esc($startHm) ?> - <?= esc($endHm) ?></td>
               <td data-label="Lokasi"><?= esc($sch['building_name']) ?> · <?= esc($sch['room_name']) ?></td>
+              <td data-label="Aksi">
+                <div class="btn-group">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline"
+                    data-modal-open="edit-schedule-modal"
+                    data-action="<?= site_url('admin/schedules/' . (int) $sch['id'] . '/update') ?>"
+                    data-target-label="<?= esc($sch['course_name'] . ' (' . $sch['class_name'] . ')') ?>"
+                    data-day="<?= (int) $sch['day_of_week'] ?>"
+                    data-start-time="<?= esc($startHm) ?>"
+                    data-end-time="<?= esc($endHm) ?>"
+                    data-location-id="<?= (int) $sch['location_id'] ?>"
+                  >
+                    Edit
+                  </button>
+                  <form method="post" action="<?= site_url('admin/schedules/' . (int) $sch['id'] . '/delete') ?>" data-prevent-double-submit style="display:inline;">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-sm btn-outline">Hapus</button>
+                  </form>
+                </div>
+              </td>
             </tr>
           <?php endforeach; ?>
         </tbody>
@@ -253,6 +293,7 @@
           <option value="4">Kamis</option>
           <option value="5">Jumat</option>
           <option value="6">Sabtu</option>
+          <option value="7">Minggu</option>
         </select>
       </div>
       <div class="two-col">
@@ -276,6 +317,68 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" data-modal-close>Batal</button>
         <button type="submit" class="btn btn-primary">Simpan Jadwal</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-course-location-modal" class="admin-modal" aria-labelledby="edit-course-loc-title">
+    <h1 id="edit-course-loc-title">Ubah Lokasi Default Mata Kuliah</h1>
+    <p class="modal-desc">Kelas: <strong data-modal-target></strong></p>
+    <form method="post" action="" data-modal-form data-prevent-double-submit>
+      <?= csrf_field() ?>
+      <div class="field">
+        <label for="edit-crs-loc">Lokasi Default <span aria-hidden="true">*</span></label>
+        <select id="edit-crs-loc" name="default_location_id" required>
+          <?php foreach ($locations as $loc): ?>
+            <option value="<?= (int) $loc['id'] ?>"><?= esc($loc['building_name'] . ' · ' . $loc['room_name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-modal-close>Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Lokasi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-schedule-modal" class="admin-modal" aria-labelledby="edit-schedule-modal-title">
+    <h1 id="edit-schedule-modal-title">Edit Jadwal Perkuliahan</h1>
+    <p class="modal-desc">Kelas: <strong data-modal-target></strong></p>
+    <form method="post" action="" data-modal-form data-prevent-double-submit>
+      <?= csrf_field() ?>
+      <div class="field">
+        <label for="edit-sch-day">Hari <span aria-hidden="true">*</span></label>
+        <select id="edit-sch-day" name="day_of_week" required>
+          <option value="1">Senin</option>
+          <option value="2">Selasa</option>
+          <option value="3">Rabu</option>
+          <option value="4">Kamis</option>
+          <option value="5">Jumat</option>
+          <option value="6">Sabtu</option>
+          <option value="7">Minggu</option>
+        </select>
+      </div>
+      <div class="two-col">
+        <div class="field">
+          <label for="edit-sch-start">Jam Mulai <span aria-hidden="true">*</span></label>
+          <input type="time" id="edit-sch-start" name="start_time" required>
+        </div>
+        <div class="field">
+          <label for="edit-sch-end">Jam Selesai <span aria-hidden="true">*</span></label>
+          <input type="time" id="edit-sch-end" name="end_time" required>
+        </div>
+      </div>
+      <div class="field">
+        <label for="edit-sch-loc">Ruangan <span aria-hidden="true">*</span></label>
+        <select id="edit-sch-loc" name="location_id" required>
+          <?php foreach ($locations as $loc): ?>
+            <option value="<?= (int) $loc['id'] ?>"><?= esc($loc['building_name'] . ' · ' . $loc['room_name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-modal-close>Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
       </div>
     </form>
   </dialog>

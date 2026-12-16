@@ -40,6 +40,25 @@
         reasonSlot.textContent = reasonText ? `Alasan mahasiswa: "${reasonText}"` : '';
       }
 
+      if (form) {
+        const prefillMap = {
+          'data-day': 'day_of_week',
+          'data-start-time': 'start_time',
+          'data-end-time': 'end_time',
+          'data-location-id': 'location_id',
+          'data-default-location-id': 'default_location_id',
+        };
+        Object.entries(prefillMap).forEach(([attr, fieldName]) => {
+          const val = trigger.getAttribute(attr);
+          if (val !== null && val !== '') {
+            const input = form.querySelector(`[name="${fieldName}"]`);
+            if (input) {
+              input.value = val;
+            }
+          }
+        });
+      }
+
       dialog.showModal();
     });
   });

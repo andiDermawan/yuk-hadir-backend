@@ -183,7 +183,10 @@ $routes->group('admin', ['namespace' => 'App\Controllers\Admin'], static functio
         $routes->get('academics', 'MasterDataController::index');
         $routes->post('locations', 'MasterDataController::createLocation');
         $routes->post('courses', 'MasterDataController::createCourse');
+        $routes->post('courses/(:num)/default-location', 'MasterDataController::updateCourseLocation/$1');
         $routes->post('courses/(:num)/enroll', 'MasterDataController::enrollStudent/$1');
         $routes->post('courses/(:num)/schedule', 'MasterDataController::createSchedule/$1');
+        $routes->post('schedules/(:num)/update', 'MasterDataController::updateSchedule/$1');
+        $routes->post('schedules/(:num)/delete', 'MasterDataController::deleteSchedule/$1');
     });
 });

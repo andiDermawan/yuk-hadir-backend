@@ -42,7 +42,7 @@ class LecturerV1Controller extends V1BaseController
 
             $todaySchedulesByCourse    = [];
             $fallbackSchedulesByCourse = [];
-            foreach ($scheduleModel->whereIn('course_id', $courseIds)->orderBy('day_of_week', 'ASC')->orderBy('id', 'ASC')->findAll() as $sch) {
+            foreach ($scheduleModel->whereIn('course_id', $courseIds)->orderBy('day_of_week', 'ASC')->orderBy('id', 'DESC')->findAll() as $sch) {
                 $cid = (int) $sch['course_id'];
                 if ((int) $sch['day_of_week'] === $dow && ! isset($todaySchedulesByCourse[$cid])) {
                     $todaySchedulesByCourse[$cid] = $sch;
@@ -94,7 +94,7 @@ class LecturerV1Controller extends V1BaseController
                 $courseId        = (int) $course['id'];
                 $schedule        = $todaySchedulesByCourse[$courseId] ?? ($fallbackSchedulesByCourse[$courseId] ?? null);
                 $session         = $openSessionsByCourse[$courseId] ?? ($todaySessionsByCourse[$courseId] ?? null);
-                $defaultLocId    = $schedule ? (int) $schedule['location_id'] : (int) ($course['default_location_id'] ?? 1);
+                $defaultLocId    = $schedule ? (int) $schedule['location_id'] : (int) ($course['default_location_id'] ?? 0);
                 $defaultLocation = $locationsById[$defaultLocId] ?? $firstLocation;
                 $sessionLocation = $session
                     ? ($locationsById[(int) $session['location_id']] ?? $defaultLocation)

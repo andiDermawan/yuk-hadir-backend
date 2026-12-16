@@ -32,10 +32,15 @@ class StudentV1Controller extends V1BaseController
     {
         SessionLifecycleService::closeExpiredSessions();
 
-        $studentId = $this->currentUserId();
-        $now       = ServerTime::now();
-        $today     = ServerTime::todayDate($now);
-        $dow       = ServerTime::dayOfWeekIso($now);
+        $studentId    = $this->currentUserId();
+        $now          = ServerTime::now();
+        $today        = ServerTime::todayDate($now);
+        $todayDow     = ServerTime::dayOfWeekIso($now);
+        $dowParam     = $this->request->getGet('day_of_week');
+        $requestedDow = ($dowParam !== null && $dowParam !== '' && is_numeric($dowParam))
+            ? max(1, min(7, (int) $dowParam))
+            : $todayDow;
+        $isToday      = $requestedDow === $todayDow;
 
         $enrollments = (new CourseEnrollmentModel())
             ->where('student_id', $studentId)
@@ -56,9 +61,9 @@ class StudentV1Controller extends V1BaseController
 
             $todaySchedulesByCourse    = [];
             $fallbackSchedulesByCourse = [];
-            foreach ($scheduleModel->whereIn('course_id', $courseIds)->orderBy('day_of_week', 'ASC')->orderBy('id', 'ASC')->findAll() as $sch) {
+            foreach ($scheduleModel->whereIn('course_id', $courseIds)->orderBy('day_of_week', 'ASC')->orderBy('id', 'DESC')->findAll() as $sch) {
                 $cid = (int) $sch['course_id'];
-                if ((int) $sch['day_of_week'] === $dow && ! isset($todaySchedulesByCourse[$cid])) {
+                if ((int) $sch['day_of_week'] === $requestedDow && ! isset($todaySchedulesByCourse[$cid])) {
                     $todaySchedulesByCourse[$cid] = $sch;
                 }
                 if (! isset($fallbackSchedulesByCourse[$cid])) {
@@ -116,11 +121,15 @@ class StudentV1Controller extends V1BaseController
             $selectedSessionIds = [];
             foreach ($courses as $course) {
                 $courseId = (int) $course['id'];
-                $schedule = $todaySchedulesByCourse[$courseId] ?? ($fallbackSchedulesByCourse[$courseId] ?? null);
-                $session  = $openSessionsByCourse[$courseId] ?? ($todaySessionsByCourse[$courseId] ?? null);
+                $schedule = $todaySchedulesByCourse[$courseId] ?? ($isToday ? ($fallbackSchedulesByCourse[$courseId] ?? null) : null);
+                $session  = $isToday ? ($openSessionsByCourse[$courseId] ?? ($todaySessionsByCourse[$courseId] ?? null)) : null;
+
+                if (! $isToday && ! isset($todaySchedulesByCourse[$courseId])) {
+                    continue;
+                }
 
                 // If today has schedules, include courses scheduled today OR having a session today/open
-                if ($todaySchedulesByCourse !== [] && ! isset($todaySchedulesByCourse[$courseId]) && $session === null) {
+                if ($isToday && $todaySchedulesByCourse !== [] && ! isset($todaySchedulesByCourse[$courseId]) && $session === null) {
                     continue;
                 }
 
@@ -141,7 +150,7 @@ class StudentV1Controller extends V1BaseController
             foreach ($visibleItems as [$course, $schedule, $session]) {
                 $courseId        = (int) $course['id'];
                 $lecturer        = $lecturersById[(int) $course['lecturer_id']] ?? null;
-                $defaultLocId    = $schedule ? (int) $schedule['location_id'] : (int) ($course['default_location_id'] ?? 1);
+                $defaultLocId    = $schedule ? (int) $schedule['location_id'] : (int) ($course['default_location_id'] ?? 0);
                 $defaultLocation = $locationsById[$defaultLocId] ?? $firstLocation;
                 $sessionLocation = $session
                     ? ($locationsById[(int) $session['location_id']] ?? $defaultLocation)
