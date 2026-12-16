@@ -4,6 +4,9 @@ use CodeIgniter\Router\RouteCollection;
 
 /** @var RouteCollection $routes */
 $routes->get('/', 'Api\HealthController::index');
+$routes->get('docs', 'SwaggerController::index');
+$routes->get('swagger', 'SwaggerController::index');
+$routes->get('docs/openapi.yaml', 'SwaggerController::spec');
 
 $routes->group('api', ['namespace' => 'App\Controllers\Api'], static function (RouteCollection $routes): void {
     // =========================================================================

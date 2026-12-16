@@ -35,6 +35,7 @@ WORKDIR /var/www/html
 COPY --from=vendor /app/vendor ./vendor
 COPY app ./app
 COPY public ./public
+COPY docs ./docs
 COPY spark preload.php composer.json composer.lock env LICENSE ./
 
 RUN mkdir -p \

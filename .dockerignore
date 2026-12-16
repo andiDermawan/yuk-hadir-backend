@@ -3,7 +3,6 @@
 .env
 vendor
 tests
-docs
 build
 phpunit.dist.xml
 *.zip

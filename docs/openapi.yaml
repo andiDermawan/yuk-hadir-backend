@@ -3,29 +3,56 @@ info:
   title: YUKHADIR! Backend REST API
   version: 1.0.0
   description: |
-    REST API backend (CodeIgniter 4.7 + MySQL) untuk aplikasi presensi perkuliahan YUKHADIR!
-    dengan verifikasi wajah on-device (Google ML Kit + TensorFlow Lite), validasi geofence,
-    device binding 1:1 mahasiswa, dan waktu server wajib (Asia/Makassar / WITA).
+    Spesifikasi REST API resmi **YUKHADIR! Backend** (CodeIgniter 4.7 + MySQL).
+
+    Dokumentasi ini disinkronkan 100% dengan implementasi aktual di `app/Config/Routes.php`
+    beserta seluruh controller di `app/Controllers/Api/` dan `app/Controllers/Api/V1/`:
+    - **API v1 (`/api/v1/*`)**: Kontrak utama aplikasi mobile Flutter (`RemoteApiService` & `V1Serializer`).
+      Umumnya mengembalikan JSON flat dengan properti `server_time` (ISO-8601 zona `Asia/Makassar` / WITA `+08:00`)
+      dan error `{ code, message, server_time }`. Catatan: `/api/v1/health`, `/api/v1/server-time`,
+      `/api/v1/leaves/{id}/attachment`, serta error dari middleware filter (`AuthFilter`, `RoleFilter`,
+      `ThrottleFilter`) memakai envelope standar `{ success, message, server_time, server_time_display, ... }`.
+    - **Admin API (`/api/admin/*`)**: Endpoint operasional Bagian Akademik (`role: admin`).
+    - **Legacy / Extended API (`/api/*`)**: Endpoint tambahan dengan envelope standar `ApiResponseTrait`.
+
+    Aturan keamanan inti:
+    1. **Waktu Server Wajib**: Seluruh deadline keterlambatan, penutupan sesi, dan expiry challenge dihitung dari waktu server (`Asia/Makassar`).
+    2. **Device Binding 1:1 Mahasiswa**: Saat login, mahasiswa wajib mengirim `device_id`; satu akun hanya dapat terikat pada 1 perangkat aktif dan 1 perangkat hanya untuk 1 mahasiswa.
+    3. **On-Device Face Recognition + Ephemeral Challenge**: Matching TFLite & deteksi liveness berjalan di perangkat, divalidasi dengan `challenge_token` sekali pakai (60 detik) dan geofence Haversine.
 servers:
+  - url: /
+    description: Current Server (Recommended for Swagger Try It Out)
   - url: http://localhost:8080
     description: Local Development Server
 tags:
-  - name: Health
-    description: Cek status layanan dan waktu server
-  - name: Auth
-    description: Autentikasi JWT, device binding, profil, dan pengaturan
-  - name: Face
-    description: Pendaftaran dan cadangan template wajah on-device
-  - name: Student
-    description: Dashboard, jadwal, detail kuliah, riwayat presensi, dan notifikasi
-  - name: Attendance
-    description: Alur presensi (preflight geofence, verify-failed, submit)
-  - name: Leaves
-    description: Pengajuan surat izin/sakit dan unduh lampiran
-  - name: Lecturer
-    description: Manajemen sesi kelas, monitoring, presensi manual, dan review surat
-  - name: Admin
-    description: Operasional akademik (reset device/password, approve wajah, master data)
+  - name: v1 · Health & Time
+    description: Status layanan dan waktu server (`/api/v1`)
+  - name: v1 · Auth & Profile
+    description: Autentikasi JWT, device binding, profil, pengaturan, dan notifikasi (`/api/v1`)
+  - name: v1 · Face Biometric
+    description: Enrolmen embedding wajah on-device dan pengajuan daftar ulang (`/api/v1`)
+  - name: v1 · Student
+    description: Jadwal kelas hari ini, riwayat presensi, dan notifikasi mahasiswa (`/api/v1`)
+  - name: v1 · Attendance
+    description: Permintaan challenge liveness 60 detik dan pengiriman presensi on-device (`/api/v1`)
+  - name: v1 · Leaves
+    description: Pengajuan surat izin/sakit dan unduh lampiran (`/api/v1`)
+  - name: v1 · Lecturer
+    description: Manajemen kelas, buka/tutup sesi, roster, presensi manual, dan review surat (`/api/v1`)
+  - name: Admin · Face Reset & Audit
+    description: Persetujuan/penolakan reset wajah, penghapusan biometrik, dan log audit (`/api/admin`)
+  - name: Admin · Users & Master Data
+    description: Manajemen pengguna, reset device/password, lokasi, matkul, enrollment, dan jadwal (`/api/admin`)
+  - name: Legacy · Health & Auth
+    description: Endpoint health, login, profil, dan pengaturan versi extended (`/api`)
+  - name: Legacy · Face
+    description: Endpoint status, registrasi, backup template, dan daftar ulang wajah (`/api/face`)
+  - name: Legacy · Student & Attendance
+    description: Dashboard, jadwal, detail matkul, riwayat, dan alur preflight/verify-failed/submit (`/api`)
+  - name: Legacy · Leaves
+    description: Pengajuan surat izin/sakit, sesi eligible, dan lampiran (`/api`)
+  - name: Legacy · Lecturer
+    description: Endpoint dosen versi extended (`/api/lecturer` & `/api/locations`)
 security:
   - BearerAuth: []
 components:
@@ -34,6 +61,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Bearer JWT HS256 yang diperoleh dari endpoint login.
   parameters:
     DeviceIdHeader:
       name: X-Device-Id
@@ -41,8 +69,46 @@ components:
       required: false
       schema:
         type: string
-      description: Opsional di header; jika dikirim untuk mahasiswa harus cocok dengan perangkat terikat.
+      description: Opsional di header; jika dikirim untuk role mahasiswa harus cocok dengan perangkat aktif yang terikat.
   schemas:
+    V1ErrorResponse:
+      type: object
+      required: [code, message, server_time]
+      properties:
+        code:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+          example: Data yang dikirim tidak valid.
+        server_time:
+          type: string
+          format: date-time
+          example: "2026-12-16T08:30:00+08:00"
+    FilterErrorResponse:
+      type: object
+      required: [success, code, message, server_time, server_time_display]
+      properties:
+        success:
+          type: boolean
+          example: false
+        code:
+          type: string
+          example: TOKEN_MISSING
+        message:
+          type: string
+          example: Token autentikasi tidak ditemukan.
+        retry_after_seconds:
+          type: integer
+          nullable: true
+          description: Hanya muncul pada error 429 RATE_LIMIT_EXCEEDED.
+        server_time:
+          type: string
+          format: date-time
+          example: "2026-12-16T08:30:00+08:00"
+        server_time_display:
+          type: string
+          example: "08.30 WITA"
     ApiSuccessEnvelope:
       type: object
       required: [success, message, server_time, server_time_display]
@@ -56,10 +122,10 @@ components:
         server_time:
           type: string
           format: date-time
-          example: "2026-12-15T15:55:00+08:00"
+          example: "2026-12-16T08:30:00+08:00"
         server_time_display:
           type: string
-          example: "15.55 WITA"
+          example: "08.30 WITA"
         data:
           nullable: true
     ApiErrorEnvelope:
@@ -77,18 +143,215 @@ components:
         server_time:
           type: string
           format: date-time
+          example: "2026-12-16T08:30:00+08:00"
         server_time_display:
           type: string
+          example: "08.30 WITA"
         errors:
           nullable: true
     AttendanceStatus:
       type: string
       enum: [hadir, izin, sakit, tanpa_keterangan]
+    HealthData:
+      type: object
+      required: [status, app, timezone, unix_timestamp, today_date, day_of_week, day_name]
+      properties:
+        status: { type: string, example: healthy }
+        app: { type: string, example: "YUKHADIR! Backend API" }
+        timezone: { type: string, example: "Asia/Makassar" }
+        unix_timestamp: { type: integer, example: 1797381000 }
+        today_date: { type: string, format: date, example: "2026-12-16" }
+        day_of_week: { type: integer, minimum: 1, maximum: 7, example: 3 }
+        day_name: { type: string, example: Rabu }
+    ServerTimeData:
+      type: object
+      required: [timezone, unix_timestamp, date, time, day_of_week, day_name]
+      properties:
+        timezone: { type: string, example: "Asia/Makassar" }
+        unix_timestamp: { type: integer, example: 1797381000 }
+        date: { type: string, format: date, example: "2026-12-16" }
+        time: { type: string, example: "08:30:00" }
+        day_of_week: { type: integer, minimum: 1, maximum: 7, example: 3 }
+        day_name: { type: string, example: Rabu }
+    V1Location:
+      type: object
+      required: [id, name, latitude, longitude, radius_meters]
+      properties:
+        id: { type: string, example: "1" }
+        name: { type: string, example: "Gedung Teknik · Lab 1" }
+        latitude: { type: number, format: double, example: -3.29861 }
+        longitude: { type: number, format: double, example: 114.58911 }
+        radius_meters: { type: number, format: double, example: 100.0 }
+    V1User:
+      type: object
+      required: [id, role, identifier, full_name, email, study_program, has_face_profile, face_is_locked, face_status]
+      properties:
+        id: { type: string, example: "6" }
+        role: { type: string, enum: [mahasiswa, dosen, admin], example: mahasiswa }
+        identifier: { type: string, example: "220101001" }
+        full_name: { type: string, example: "Budi Santoso (Demo)" }
+        email: { type: string, format: email, example: "budi.demo@hadira.ac.id" }
+        study_program: { type: string, example: "Teknik Informatika" }
+        active_semester: { type: integer, nullable: true, example: 4 }
+        class_group: { type: string, nullable: true, example: "TI-4A" }
+        bound_device_id: { type: string, nullable: true, example: "A1B2-C3D4" }
+        has_face_profile: { type: boolean, example: false }
+        face_is_locked: { type: boolean, example: false }
+        face_status:
+          type: string
+          enum: [unregistered, registered, pending_reregistration, deleted]
+          example: unregistered
+        face_enrolled_at: { type: string, format: date-time, nullable: true, example: null }
+    V1Session:
+      type: object
+      required: [id, class_id, status, location, opened_at, late_after_at, closes_at]
+      properties:
+        id: { type: string, example: "12" }
+        class_id: { type: string, example: "5" }
+        status: { type: string, enum: [OPEN, CLOSED], example: OPEN }
+        location: { $ref: "#/components/schemas/V1Location" }
+        opened_at: { type: string, format: date-time, nullable: true }
+        late_after_at: { type: string, format: date-time, nullable: true }
+        closes_at: { type: string, format: date-time, nullable: true }
+    V1TodayClass:
+      type: object
+      required:
+        - class_id
+        - course_code
+        - course_name
+        - class_group
+        - semester
+        - lecturer_name
+        - schedule_time_label
+        - location
+        - enrolled_student_count
+        - session
+        - my_attendance_status
+        - my_recorded_at
+      properties:
+        class_id: { type: string, example: "5" }
+        course_code: { type: string, example: "IF401" }
+        course_name: { type: string, example: "Pemrograman Mobile" }
+        class_group: { type: string, example: "TI-4A" }
+        semester: { type: integer, example: 4 }
+        lecturer_name: { type: string, example: "Dr. Hendra Wijaya, M.Kom." }
+        schedule_time_label: { type: string, example: "08:00 - 10:30" }
+        location: { $ref: "#/components/schemas/V1Location" }
+        enrolled_student_count: { type: integer, example: 30 }
+        session:
+          allOf:
+            - $ref: "#/components/schemas/V1Session"
+          nullable: true
+        my_attendance_status:
+          type: string
+          enum: [HADIR, TERLAMBAT, IZIN, SAKIT, ALPA, BELUM_ABSEN]
+          example: BELUM_ABSEN
+        my_recorded_at: { type: string, format: date-time, nullable: true }
+    V1AttendanceRecord:
+      type: object
+      required: [id, session_id, course_code, course_name, meeting_label, location_name, status, method, recorded_at]
+      properties:
+        id: { type: string, example: "45" }
+        session_id: { type: string, example: "12" }
+        course_code: { type: string, example: "IF401" }
+        course_name: { type: string, example: "Pemrograman Mobile" }
+        meeting_label: { type: string, example: "Pertemuan 3" }
+        location_name: { type: string, example: "Gedung Teknik · Lab 1" }
+        status:
+          type: string
+          enum: [HADIR, TERLAMBAT, IZIN, SAKIT, ALPA, BELUM_ABSEN]
+          example: HADIR
+        method:
+          type: string
+          enum: [FACE_BIOMETRIC, MANUAL_LECTURER, LEAVE_APPROVED]
+          example: FACE_BIOMETRIC
+        recorded_at: { type: string, format: date-time }
+        similarity_score: { type: number, format: float, nullable: true, example: 0.915 }
+        distance_meters: { type: number, format: float, nullable: true, example: 14.2 }
+        note: { type: string, nullable: true }
+    V1AttendanceSummary:
+      type: object
+      required: [course_code, course_name, total_meetings, hadir_count, terlambat_count, sakit_count, izin_count, alpa_count]
+      properties:
+        course_code: { type: string, example: "IF401" }
+        course_name: { type: string, example: "Pemrograman Mobile" }
+        total_meetings: { type: integer, example: 5 }
+        hadir_count: { type: integer, example: 4 }
+        terlambat_count: { type: integer, example: 1 }
+        sakit_count: { type: integer, example: 0 }
+        izin_count: { type: integer, example: 0 }
+        alpa_count: { type: integer, example: 0 }
+    V1RosterItem:
+      type: object
+      required: [student_id, nim, full_name, class_group, status]
+      properties:
+        student_id: { type: string, example: "6" }
+        nim: { type: string, example: "220101001" }
+        full_name: { type: string, example: "Budi Santoso (Demo)" }
+        class_group: { type: string, example: "TI-4A" }
+        status:
+          type: string
+          enum: [HADIR, TERLAMBAT, IZIN, SAKIT, ALPA, BELUM_ABSEN]
+          example: HADIR
+        method:
+          type: string
+          nullable: true
+          enum: [FACE_BIOMETRIC, MANUAL_LECTURER, LEAVE_APPROVED]
+        similarity_score: { type: number, format: float, nullable: true }
+        distance_meters: { type: number, format: float, nullable: true }
+        note: { type: string, nullable: true }
+        recorded_at: { type: string, format: date-time, nullable: true }
+    V1LeaveRequest:
+      type: object
+      required:
+        - id
+        - session_id
+        - course_code
+        - course_name
+        - student_id
+        - student_name
+        - student_nim
+        - leave_type
+        - reason
+        - attachment_file_name
+        - attachment_mime_type
+        - attachment_size_bytes
+        - status
+        - created_at
+      properties:
+        id: { type: string, example: "3" }
+        session_id: { type: string, example: "12" }
+        course_code: { type: string, example: "IF401" }
+        course_name: { type: string, example: "Pemrograman Mobile" }
+        student_id: { type: string, example: "6" }
+        student_name: { type: string, example: "Budi Santoso (Demo)" }
+        student_nim: { type: string, example: "220101001" }
+        leave_type: { type: string, enum: [SAKIT, IZIN], example: SAKIT }
+        reason: { type: string, example: "Demam tinggi, surat dokter terlampir." }
+        attachment_file_name: { type: string, example: "surat_dokter.pdf" }
+        attachment_mime_type: { type: string, example: "application/pdf" }
+        attachment_size_bytes: { type: integer, example: 145210 }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED], example: PENDING }
+        created_at: { type: string, format: date-time }
+        review_note: { type: string, nullable: true }
+        reviewed_by_name: { type: string, nullable: true }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        attachment_url: { type: string, nullable: true, example: "http://localhost:8080/api/v1/leaves/3/attachment" }
+    V1Notification:
+      type: object
+      required: [id, type, title, body, is_read, created_at]
+      properties:
+        id: { type: string, example: "10" }
+        type: { type: string, example: "class_started" }
+        title: { type: string, example: "Kelas dimulai" }
+        body: { type: string, example: "Pemrograman Mobile · Pertemuan 3 telah dibuka (45 menit)." }
+        is_read: { type: boolean, example: false }
+        created_at: { type: string, format: date-time }
     UserSummary:
       type: object
       properties:
-        id: { type: integer }
-        identity_number: { type: string }
+        id: { type: integer, example: 3 }
+        identity_number: { type: string, example: "2201001" }
         role: { type: string, enum: [student, lecturer, admin] }
         full_name: { type: string }
         prodi: { type: string, nullable: true }
@@ -96,10 +359,1790 @@ components:
         class_name: { type: string, nullable: true }
         academic_advisor_name: { type: string, nullable: true }
         reminder_enabled: { type: boolean }
+    LegacyDevice:
+      type: object
+      properties:
+        device_id: { type: string, example: "A1B2-C3D4" }
+        device_name: { type: string, nullable: true, example: "Pixel 7 Android 14" }
+        is_bound: { type: boolean, example: true }
+        bound_at: { type: string, example: "2026-12-16 08:00:00" }
+    LegacyLocation:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        code: { type: string, example: "LAB-1" }
+        building_name: { type: string, example: "Gedung Teknik" }
+        room_name: { type: string, example: "Lab 1" }
+        latitude: { type: number, example: -3.29861 }
+        longitude: { type: number, example: 114.58911 }
+        radius_meters: { type: integer, example: 100 }
+    FaceRequestItem:
+      type: object
+      properties:
+        user_id: { type: integer }
+        identity_number: { type: string }
+        full_name: { type: string }
+        prodi: { type: string, nullable: true }
+        class_name: { type: string, nullable: true }
+        bound_device_id: { type: string, nullable: true }
+        status: { type: string, enum: [unregistered, registered, pending_reregistration, deleted] }
+        is_locked: { type: boolean }
+        model_version: { type: string, nullable: true }
+        sample_count: { type: integer }
+        reregister_reason: { type: string, nullable: true }
+        reregister_requested_at: { type: string, nullable: true }
+        approved_by_name: { type: string, nullable: true }
+        approved_at: { type: string, nullable: true }
+        consent_agreed_at: { type: string, nullable: true }
+        updated_at: { type: string, nullable: true }
+    FaceAuditLogItem:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        student_nim: { type: string }
+        student_name: { type: string }
+        actor_id: { type: integer }
+        actor_identity: { type: string }
+        actor_name: { type: string }
+        action: { type: string, enum: [requested, approved, rejected, deleted] }
+        previous_status: { type: string, nullable: true }
+        new_status: { type: string }
+        reason: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+        created_at: { type: string }
+    AdminUserItem:
+      type: object
+      properties:
+        id: { type: integer }
+        identity_number: { type: string }
+        role: { type: string, enum: [student, lecturer, admin] }
+        full_name: { type: string }
+        email: { type: string, nullable: true }
+        prodi: { type: string, nullable: true }
+        semester_active: { type: string, nullable: true }
+        class_name: { type: string, nullable: true }
+        is_active: { type: boolean }
+        bound_device_id: { type: string, nullable: true }
+        face_status: { type: string, nullable: true, enum: [unregistered, registered, pending_reregistration, deleted] }
+        face_is_locked: { type: boolean }
+    AdminLocationRecord:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        building_name: { type: string }
+        room_name: { type: string }
+        latitude: { type: string, example: "-3.2986100" }
+        longitude: { type: string, example: "114.5891100" }
+        radius_meters: { type: integer }
+        is_active: { type: integer }
+        created_at: { type: string, nullable: true }
+        updated_at: { type: string, nullable: true }
+    AdminCourseRecord:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        sks: { type: integer }
+        class_name: { type: string }
+        semester_label: { type: string, nullable: true }
+        lecturer_id: { type: integer }
+        default_location_id: { type: integer, nullable: true }
+        min_attendance_pct: { type: integer }
+        total_planned_meetings: { type: integer }
+        created_at: { type: string, nullable: true }
+        updated_at: { type: string, nullable: true }
+
 paths:
+  # ===========================================================================
+  # API v1 (/api/v1/...) — Kontrak Utama Flutter RemoteApiService
+  # ===========================================================================
+  /api/v1/health:
+    get:
+      tags: [v1 · Health & Time]
+      summary: Cek kesehatan server (v1)
+      description: Menggunakan `HealthController::index`, sehingga mengembalikan format envelope `ApiSuccessEnvelope`.
+      security: []
+      responses:
+        "200":
+          description: Layanan sehat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/HealthData" }
+
+  /api/v1/server-time:
+    get:
+      tags: [v1 · Health & Time]
+      summary: Ambil waktu server Asia/Makassar (v1)
+      description: Menggunakan `HealthController::serverTime`, sehingga mengembalikan format envelope `ApiSuccessEnvelope`.
+      security: []
+      responses:
+        "200":
+          description: Waktu server berhasil diambil
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ServerTimeData" }
+
+  /api/v1/auth/login:
+    post:
+      tags: [v1 · Auth & Profile]
+      summary: Login aplikasi mobile (v1)
+      description: |
+        Autentikasi JWT HS256 untuk role `student` dan `lecturer` (rate limit 10/menit/IP).
+        - Akun `admin` ditolak dengan `403 ROLE_NOT_SUPPORTED` (gunakan web `/admin/login` atau `/api/auth/login`).
+        - Akun `student` wajib mengirim `device_id` (atau header `X-Device-Id`) dan tunduk pada aturan device binding 1:1.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier:
+                  type: string
+                  description: NIM atau NIDN (menerima alias `identity_number` atau `nim`).
+                  example: "220101001"
+                password:
+                  type: string
+                  example: "password123"
+                device_id:
+                  type: string
+                  description: Wajib untuk mahasiswa; opsional untuk dosen.
+                  example: "A1B2-C3D4"
+                device_name:
+                  type: string
+                  example: "Pixel 7 Android 14"
+      responses:
+        "200":
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, user, face_embedding, campus_locations, server_time]
+                properties:
+                  access_token: { type: string }
+                  user: { $ref: "#/components/schemas/V1User" }
+                  face_embedding:
+                    type: array
+                    nullable: true
+                    items: { type: number, format: float }
+                  campus_locations:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1Location" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: INVALID_CREDENTIALS
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "403":
+          description: ACCOUNT_INACTIVE, ROLE_NOT_SUPPORTED, atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR atau DEVICE_ID_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "429":
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/me:
+    get:
+      tags: [v1 · Auth & Profile]
+      summary: Profil pengguna, embedding wajah terdekripsi, dan lokasi kampus (v1)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Bundle profil pengguna
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, face_embedding, campus_locations, server_time]
+                properties:
+                  user: { $ref: "#/components/schemas/V1User" }
+                  face_embedding:
+                    type: array
+                    nullable: true
+                    items: { type: number, format: float }
+                  campus_locations:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1Location" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: TOKEN_MISSING, TOKEN_INVALID, TOKEN_EXPIRED, TOKEN_REVOKED, atau ACCOUNT_INACTIVE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/me/settings:
+    patch:
+      tags: [v1 · Auth & Profile]
+      summary: Perbarui preferensi pengingat kelas (v1)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reminder_enabled]
+              properties:
+                reminder_enabled: { type: boolean, example: true }
+      responses:
+        "200":
+          description: Pengaturan diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reminder_enabled, server_time]
+                properties:
+                  reminder_enabled: { type: boolean, example: true }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [v1 · Auth & Profile]
+      summary: Logout dan cabut token JWT aktif (v1)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Berhasil keluar
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, server_time]
+                properties:
+                  message: { type: string, example: "Berhasil keluar" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/auth/change-password:
+    post:
+      tags: [v1 · Auth & Profile]
+      summary: Ubah kata sandi dan cabut seluruh sesi token lain (v1)
+      description: Rate limit 20 permintaan/menit/IP.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, example: "password123" }
+                new_password: { type: string, minLength: 8, example: "passwordbaru123" }
+                new_password_confirmation: { type: string, example: "passwordbaru123" }
+      responses:
+        "200":
+          description: Kata sandi diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, server_time]
+                properties:
+                  message: { type: string, example: "Kata sandi berhasil diperbarui." }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: INVALID_CURRENT_PASSWORD
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR atau PASSWORD_CONFIRMATION_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "429":
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/notifications:
+    get:
+      tags: [v1 · Student]
+      summary: Daftar 50 notifikasi terbaru pengguna (v1)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Daftar notifikasi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications, server_time]
+                properties:
+                  notifications:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1Notification" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/notifications/{id}/read:
+    patch:
+      tags: [v1 · Student]
+      summary: Tandai notifikasi sebagai sudah dibaca (v1)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Notifikasi ditandai dibaca
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, is_read, server_time]
+                properties:
+                  id: { type: string, example: "10" }
+                  is_read: { type: boolean, example: true }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "404":
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/leaves/{id}/attachment:
+    get:
+      tags: [v1 · Leaves]
+      summary: Unduh lampiran surat izin/sakit (v1)
+      description: Dapat diakses oleh mahasiswa pemilik, dosen pengampu mata kuliah, atau admin. Error menggunakan `LeaveController::attachment` (`ApiErrorEnvelope`).
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Binary file lampiran
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: ATTACHMENT_NOT_FOUND atau FILE_MISSING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/v1/face/enroll:
+    post:
+      tags: [v1 · Face Biometric]
+      summary: Simpan centroid embedding wajah on-device dan kunci profil wajah (v1)
+      description: Khusus role `student`.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [embedding]
+              properties:
+                model_version: { type: string, default: "mobilefacenet_v1", example: "mobilefacenet_v1" }
+                sample_count: { type: integer, minimum: 1, default: 3, example: 3 }
+                embedding:
+                  type: array
+                  minItems: 1
+                  items: { type: number, format: float }
+                  example: [0.0124, -0.0451, 0.0892]
+      responses:
+        "200":
+          description: Wajah berhasil didaftarkan dan dikunci
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, server_time]
+                properties:
+                  user: { $ref: "#/components/schemas/V1User" }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: INVALID_EMBEDDING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FACE_LOCKED (`V1ErrorResponse`) atau FORBIDDEN/DEVICE_MISMATCH (`FilterErrorResponse`)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/V1ErrorResponse"
+                  - $ref: "#/components/schemas/FilterErrorResponse"
+        "500":
+          description: ENCRYPTION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/face/reregister-request:
+    post:
+      tags: [v1 · Face Biometric]
+      summary: Ajukan permintaan daftar ulang wajah ke Bagian Akademik (v1)
+      description: Khusus role `student`.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 5, example: "Ganti kacamata baru dan pencahayaan sebelumnya kurang jelas" }
+      responses:
+        "200":
+          description: Permintaan dikirim
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, message, server_time]
+                properties:
+                  status: { type: string, enum: [pending_reregistration], example: pending_reregistration }
+                  message: { type: string }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: FACE_NOT_REGISTERED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "409":
+          description: ALREADY_PENDING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/classes/today:
+    get:
+      tags: [v1 · Student]
+      summary: Daftar kelas mahasiswa hari ini beserta sesi aktif dan status hadir (v1)
+      description: Khusus role `student`. Menutup sesi kedaluwarsa secara otomatis terlebih dahulu.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Daftar kelas hari ini
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [classes, server_time]
+                properties:
+                  classes:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1TodayClass" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/leaves:
+    get:
+      tags: [v1 · Leaves]
+      summary: Daftar pengajuan surat izin/sakit mahasiswa (v1)
+      description: Khusus role `student`.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Daftar surat mahasiswa
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [leaves, server_time]
+                properties:
+                  leaves:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1LeaveRequest" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+    post:
+      tags: [v1 · Leaves]
+      summary: Ajukan surat izin/sakit dengan lampiran wajib (v1)
+      description: Khusus role `student`. Rate limit 30 permintaan/menit/IP. Lampiran wajib PDF/JPG/PNG maksimal 5 MB.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [session_id, leave_type, reason, attachment]
+              properties:
+                session_id: { type: integer, example: 12 }
+                leave_type:
+                  type: string
+                  enum: [SAKIT, IZIN, sakit, izin]
+                  description: Menerima juga field alias `type`.
+                  example: SAKIT
+                reason: { type: string, example: "Sakit demam, surat dokter terlampir." }
+                attachment: { type: string, format: binary }
+      responses:
+        "201":
+          description: Pengajuan surat dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [leave_request, server_time]
+                properties:
+                  leave_request: { $ref: "#/components/schemas/V1LeaveRequest" }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: INVALID_ATTACHMENT
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/V1ErrorResponse"
+                  - $ref: "#/components/schemas/FilterErrorResponse"
+        "404":
+          description: SESSION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "409":
+          description: DUPLICATE_LEAVE_REQUEST
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "429":
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/attendance/history:
+    get:
+      tags: [v1 · Student]
+      summary: Ringkasan per mata kuliah dan riwayat presensi mahasiswa (v1)
+      description: Khusus role `student`.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Ringkasan dan riwayat presensi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [summaries, records, server_time]
+                properties:
+                  summaries:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1AttendanceSummary" }
+                  records:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1AttendanceRecord" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/sessions/{sessionId}/challenge:
+    post:
+      tags: [v1 · Attendance]
+      summary: Terbitkan challenge_token sekali pakai berlaku 60 detik (v1)
+      description: Khusus role `student`. Rate limit 30 permintaan/menit/IP.
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_id: { type: string, example: "A1B2-C3D4" }
+      responses:
+        "200":
+          description: Token tantangan diterbitkan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge_token, expires_at, server_time]
+                properties:
+                  challenge_token: { type: string, example: "8e4f9b2c1a..." }
+                  expires_at: { type: string, format: date-time }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: SESSION_CLOSED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN, FACE_NOT_REGISTERED, atau DEVICE_MISMATCH
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/V1ErrorResponse"
+                  - $ref: "#/components/schemas/FilterErrorResponse"
+        "404":
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "409":
+          description: ALREADY_ATTENDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "429":
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/sessions/{sessionId}/attend:
+    post:
+      tags: [v1 · Attendance]
+      summary: Kirim hasil verifikasi wajah TFLite, liveness, dan GPS untuk mencatat presensi (v1)
+      description: |
+        Khusus role `student`. Rate limit 30 permintaan/menit/IP.
+        Validasi server mencakup challenge sekali pakai (60 detik), deteksi `is_rooted` & `is_mock_location`,
+        akurasi GPS (<= 50 m), geofence Haversine, minimal 2 aksi liveness unik dari pool
+        `[BLINK, SMILE, TURN_LEFT, TURN_RIGHT, NOD]`, serta `similarity_score` (menerima skala 0..1 atau 0..100).
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, similarity_score, liveness_passed, liveness_actions, location]
+              properties:
+                challenge_token: { type: string, example: "8e4f9b2c1a..." }
+                device_id: { type: string, example: "A1B2-C3D4" }
+                similarity_score: { type: number, format: float, example: 0.915 }
+                liveness_passed: { type: boolean, example: true }
+                liveness_actions:
+                  type: array
+                  minItems: 2
+                  items:
+                    type: string
+                    enum: [BLINK, SMILE, TURN_LEFT, TURN_RIGHT, NOD]
+                  example: ["BLINK", "TURN_LEFT"]
+                is_rooted:
+                  type: boolean
+                  default: false
+                  description: Juga diterima di dalam objek `location`.
+                location:
+                  type: object
+                  required: [latitude, longitude]
+                  properties:
+                    latitude: { type: number, format: double, example: -3.29862 }
+                    longitude: { type: number, format: double, example: 114.58912 }
+                    accuracy: { type: number, format: double, example: 12.0 }
+                    is_mock_location: { type: boolean, example: false }
+                    is_rooted: { type: boolean, example: false }
+      responses:
+        "201":
+          description: Presensi berhasil dicatat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [record, server_time]
+                properties:
+                  record: { $ref: "#/components/schemas/V1AttendanceRecord" }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: SESSION_CLOSED, GPS_REQUIRED, POOR_GPS_ACCURACY, atau LIVENESS_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: DEVICE_MISMATCH, CHALLENGE_EXPIRED, DEVICE_SECURITY_VIOLATION, MOCK_LOCATION_DETECTED, OUTSIDE_CAMPUS_RADIUS, atau FACE_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "409":
+          description: ALREADY_ATTENDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "429":
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "500":
+          description: LOCATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/lecturer/classes/today:
+    get:
+      tags: [v1 · Lecturer]
+      summary: Daftar kelas yang diampu dosen (v1)
+      description: Khusus role `lecturer`.
+      responses:
+        "200":
+          description: Daftar kelas dosen
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [classes, server_time]
+                properties:
+                  classes:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1TodayClass" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/lecturer/sessions/open:
+    post:
+      tags: [v1 · Lecturer]
+      summary: Buka sesi presensi oleh dosen (v1)
+      description: Khusus role `lecturer`. Mengunci baris kelas (`FOR UPDATE`) untuk mencegah sesi ganda dan mengirim notifikasi ke mahasiswa terdaftar.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [class_id, location_id, duration_minutes, late_tolerance_minutes]
+              properties:
+                class_id:
+                  type: string
+                  description: ID mata kuliah (menerima alias `course_id`).
+                  example: "5"
+                location_id: { type: string, example: "1" }
+                duration_minutes: { type: integer, minimum: 1, example: 45 }
+                late_tolerance_minutes:
+                  type: integer
+                  minimum: 0
+                  description: Batas tepat waktu dalam menit (0 <= toleransi <= durasi; menerima alias `on_time_tolerance_minutes`).
+                  example: 15
+      responses:
+        "201":
+          description: Sesi presensi dibuka
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, server_time]
+                properties:
+                  session: { $ref: "#/components/schemas/V1Session" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "404":
+          description: NOT_FOUND (lokasi tidak ditemukan/nonaktif)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "409":
+          description: SESSION_ALREADY_OPEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/lecturer/sessions/{sessionId}/close:
+    post:
+      tags: [v1 · Lecturer]
+      summary: Tutup sesi presensi dan tandai mahasiswa yang belum absen sebagai ALPA (v1)
+      description: Khusus role `lecturer`.
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Sesi presensi ditutup
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, server_time]
+                properties:
+                  session: { $ref: "#/components/schemas/V1Session" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "404":
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/lecturer/sessions/{sessionId}/records:
+    get:
+      tags: [v1 · Lecturer]
+      summary: Daftar hadir mahasiswa (roster) pada sesi presensi (v1)
+      description: Khusus role `lecturer`.
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Roster kehadiran mahasiswa
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roster, server_time]
+                properties:
+                  roster:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1RosterItem" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "404":
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/lecturer/sessions/{sessionId}/manual-attend:
+    post:
+      tags: [v1 · Lecturer]
+      summary: Catat atau ubah presensi mahasiswa secara manual oleh dosen (v1)
+      description: Khusus role `lecturer`. Wajib menyertakan alasan (`note`) untuk pencatatan `attendance_audit_logs`.
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [student_id, status, note]
+              properties:
+                student_id: { type: string, example: "6" }
+                status:
+                  type: string
+                  enum: [HADIR, TERLAMBAT, IZIN, SAKIT, ALPA, TANPA_KETERANGAN]
+                  example: HADIR
+                note:
+                  type: string
+                  description: Menerima alias `reason`.
+                  example: "Kamera HP bermasalah saat perkuliahan"
+      responses:
+        "200":
+          description: Presensi manual tersimpan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, server_time]
+                properties:
+                  item: { $ref: "#/components/schemas/V1RosterItem" }
+                  server_time: { type: string, format: date-time }
+        "400":
+          description: NOTE_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "404":
+          description: NOT_FOUND (sesi atau mahasiswa tidak terdaftar)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  /api/v1/lecturer/leaves:
+    get:
+      tags: [v1 · Lecturer]
+      summary: Daftar surat izin/sakit pada mata kuliah yang diampu dosen (v1)
+      description: Khusus role `lecturer`.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [PENDING, APPROVED, REJECTED, pending, approved, rejected] }
+      responses:
+        "200":
+          description: Daftar pengajuan surat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [leaves, server_time]
+                properties:
+                  leaves:
+                    type: array
+                    items: { $ref: "#/components/schemas/V1LeaveRequest" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/v1/lecturer/leaves/{leaveId}/review:
+    patch:
+      tags: [v1 · Lecturer]
+      summary: Setujui atau tolak surat izin/sakit (v1)
+      description: Khusus role `lecturer`. Jika disetujui, otomatis membuat/memperbarui `attendance_records` dengan `verification_method = LEAVE_APPROVED` dan mengirim notifikasi ke mahasiswa.
+      parameters:
+        - name: leaveId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [APPROVED, REJECTED, APPROVE, REJECT], example: APPROVED }
+                review_note:
+                  type: string
+                  description: Menerima alias `note`.
+                  example: "Disetujui, lekas sembuh."
+      responses:
+        "200":
+          description: Hasil tinjauan surat disimpan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [leave_request, server_time]
+                properties:
+                  leave_request: { $ref: "#/components/schemas/V1LeaveRequest" }
+                  server_time: { type: string, format: date-time }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "404":
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/V1ErrorResponse" }
+
+  # ===========================================================================
+  # ADMIN API (/api/admin/...) — Operasional Bagian Akademik (role: admin)
+  # ===========================================================================
+  /api/admin/face-requests:
+    get:
+      tags: [Admin · Face Reset & Audit]
+      summary: Daftar profil & permintaan daftar ulang wajah mahasiswa
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            default: pending_reregistration
+            enum: [pending_reregistration, all, registered, unregistered, deleted]
+        - name: q
+          in: query
+          description: Filter NIM atau nama mahasiswa.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Daftar permintaan reset wajah
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          requests:
+                            type: array
+                            items: { $ref: "#/components/schemas/FaceRequestItem" }
+        "401":
+          description: Token tidak valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
+  /api/admin/face-audit-logs:
+    get:
+      tags: [Admin · Face Reset & Audit]
+      summary: Riwayat audit reset & penghapusan biometrik wajah
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: Log audit wajah
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          logs:
+                            type: array
+                            items: { $ref: "#/components/schemas/FaceAuditLogItem" }
+
+  /api/admin/face-requests/{userId}/approve:
+    post:
+      tags: [Admin · Face Reset & Audit]
+      summary: Setujui permintaan daftar ulang wajah mahasiswa
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, example: "Diverifikasi di loket akademik" }
+      responses:
+        "200":
+          description: Daftar ulang disetujui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user_id: { type: integer }
+                          status: { type: string, example: unregistered }
+                          is_locked: { type: boolean, example: false }
+                          approved_at: { type: string }
+        "404":
+          description: FACE_PROFILE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/face-requests/{userId}/reject:
+    post:
+      tags: [Admin · Face Reset & Audit]
+      summary: Tolak permintaan daftar ulang wajah mahasiswa
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: string
+                  minLength: 3
+                  description: Menerima alias `reason`.
+                  example: "Silakan bawa KTM asli ke loket akademik"
+      responses:
+        "200":
+          description: Permintaan ditolak
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user_id: { type: integer }
+                          status: { type: string, example: registered }
+                          is_locked: { type: boolean, example: true }
+                          note: { type: string }
+                          approved_at: { type: string }
+        "404":
+          description: FACE_PROFILE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "409":
+          description: NOT_PENDING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/users/{userId}/face:
+    delete:
+      tags: [Admin · Face Reset & Audit]
+      summary: Hapus data biometrik wajah mahasiswa
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, example: "Penghapusan data biometrik atas permintaan mahasiswa" }
+      responses:
+        "200":
+          description: Data wajah dihapus
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user_id: { type: integer }
+                          status: { type: string, example: deleted }
+        "404":
+          description: FACE_PROFILE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/users/{userId}/reset-device:
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Reset device binding mahasiswa & cabut token aktifnya
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Device binding direset
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user_id: { type: integer }
+        "404":
+          description: USER_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/users/{userId}/reset-password:
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Reset kata sandi pengguna & cabut semua token aktifnya
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                new_password: { type: string, minLength: 8, example: "password123" }
+      responses:
+        "200":
+          description: Password direset
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user_id: { type: integer }
+        "404":
+          description: USER_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/users:
+    get:
+      tags: [Admin · Users & Master Data]
+      summary: Daftar pengguna beserta status device & biometrik wajah
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [student, lecturer, admin] }
+        - name: q
+          in: query
+          description: Pencarian berdasarkan `identity_number` atau `full_name`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Daftar pengguna
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          users:
+                            type: array
+                            items: { $ref: "#/components/schemas/AdminUserItem" }
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Tambah pengguna baru
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identity_number, password, role, full_name]
+              properties:
+                identity_number: { type: string, example: "2201099" }
+                password: { type: string, minLength: 8, example: "password123" }
+                role: { type: string, enum: [student, lecturer, admin], example: student }
+                full_name: { type: string, example: "Mahasiswa Baru" }
+                prodi: { type: string }
+                semester_active: { type: string }
+                class_name: { type: string }
+                academic_advisor_name: { type: string }
+      responses:
+        "201":
+          description: Pengguna dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id: { type: integer }
+                          identity_number: { type: string }
+                          role: { type: string }
+                          full_name: { type: string }
+        "409":
+          description: DUPLICATE_IDENTITY
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/locations:
+    get:
+      tags: [Admin · Users & Master Data]
+      summary: Daftar seluruh lokasi kampus
+      responses:
+        "200":
+          description: Daftar lokasi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          locations:
+                            type: array
+                            items: { $ref: "#/components/schemas/AdminLocationRecord" }
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Tambah lokasi kampus baru
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, building_name, room_name, latitude, longitude]
+              properties:
+                code: { type: string, example: "LAB-2" }
+                building_name: { type: string, example: "Gedung Teknik" }
+                room_name: { type: string, example: "Lab 2" }
+                latitude: { type: number, example: -3.29865 }
+                longitude: { type: number, example: 114.58918 }
+                radius_meters: { type: integer, minimum: 1, default: 100 }
+      responses:
+        "201":
+          description: Lokasi dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AdminLocationRecord" }
+        "409":
+          description: DUPLICATE_LOCATION
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/courses:
+    get:
+      tags: [Admin · Users & Master Data]
+      summary: Daftar mata kuliah
+      responses:
+        "200":
+          description: Daftar mata kuliah
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          courses:
+                            type: array
+                            items: { $ref: "#/components/schemas/AdminCourseRecord" }
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Tambah mata kuliah baru
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, lecturer_id]
+              properties:
+                code: { type: string, example: "TI-505" }
+                name: { type: string, example: "Kecerdasan Buatan" }
+                sks: { type: integer, default: 3 }
+                class_name: { type: string, default: "A" }
+                semester_label: { type: string, example: "Ganjil 2026/2027" }
+                lecturer_id: { type: integer, example: 2 }
+                default_location_id: { type: integer, example: 1 }
+                min_attendance_pct: { type: integer, default: 75 }
+                total_planned_meetings: { type: integer, default: 16 }
+      responses:
+        "201":
+          description: Mata kuliah dibuat
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/AdminCourseRecord" }
+        "404":
+          description: LECTURER_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/courses/{courseId}/enrollments:
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Daftarkan mahasiswa ke mata kuliah
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [student_id]
+              properties:
+                student_id: { type: integer, example: 4 }
+      responses:
+        "201":
+          description: Mahasiswa didaftarkan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id: { type: integer }
+                          course_id: { type: integer }
+                          student_id: { type: integer }
+        "404":
+          description: COURSE_NOT_FOUND atau STUDENT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "409":
+          description: ALREADY_ENROLLED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/admin/courses/{courseId}/schedules:
+    post:
+      tags: [Admin · Users & Master Data]
+      summary: Tambah jadwal mingguan mata kuliah
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [day_of_week, start_time, end_time, location_id]
+              properties:
+                day_of_week: { type: integer, minimum: 1, maximum: 7, example: 2 }
+                start_time: { type: string, example: "08:00:00" }
+                end_time: { type: string, example: "09:40:00" }
+                location_id: { type: integer, example: 1 }
+      responses:
+        "201":
+          description: Jadwal dibuat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "404":
+          description: COURSE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  # ===========================================================================
+  # LEGACY / EXTENDED API (/api/...)
+  # ===========================================================================
   /api/health:
     get:
-      tags: [Health]
+      tags: [Legacy · Health & Auth]
       summary: Cek kesehatan server
       security: []
       responses:
@@ -107,10 +2150,16 @@ paths:
           description: Service sehat
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/HealthData" }
+
   /api/server-time:
     get:
-      tags: [Health]
+      tags: [Legacy · Health & Auth]
       summary: Ambil waktu server Asia/Makassar
       security: []
       responses:
@@ -118,12 +2167,21 @@ paths:
           description: Waktu server berhasil diambil
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ServerTimeData" }
+
   /api/auth/login:
     post:
-      tags: [Auth]
-      summary: Login pengguna dan ikat perangkat (khusus mahasiswa)
+      tags: [Legacy · Health & Auth]
+      summary: Login pengguna (student, lecturer, admin) dan ikat perangkat mahasiswa
+      description: Rate limit 10 permintaan/menit/IP. Mahasiswa wajib mengirim `device_id`.
       security: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       requestBody:
         required: true
         content:
@@ -132,7 +2190,10 @@ paths:
               type: object
               required: [identity_number, password]
               properties:
-                identity_number: { type: string, example: "2201001" }
+                identity_number:
+                  type: string
+                  description: Menerima alias `nim`.
+                  example: "2201001"
                 password: { type: string, example: "password123" }
                 device_id: { type: string, example: "A1B2-C3D4" }
                 device_name: { type: string, example: "Pixel 7 Android 14" }
@@ -141,31 +2202,65 @@ paths:
           description: Login berhasil
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          access_token: { type: string }
+                          token_type: { type: string, example: Bearer }
+                          expires_in: { type: integer, example: 86400 }
+                          expires_at: { type: string }
+                          user: { $ref: "#/components/schemas/UserSummary" }
+                          device:
+                            allOf:
+                              - $ref: "#/components/schemas/LegacyDevice"
+                            nullable: true
+                          face_registered: { type: boolean }
+                          face_status: { type: string }
         "401":
-          description: Kredensial salah
+          description: INVALID_CREDENTIALS
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "403":
-          description: Akun tidak aktif atau DEVICE_MISMATCH
+          description: ACCOUNT_INACTIVE atau DEVICE_MISMATCH
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR atau DEVICE_ID_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "429":
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilterErrorResponse" }
+
   /api/auth/logout:
     post:
-      tags: [Auth]
+      tags: [Legacy · Health & Auth]
       summary: Logout dan cabut token aktif
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Berhasil keluar
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/auth/change-password:
     post:
-      tags: [Auth]
+      tags: [Legacy · Health & Auth]
       summary: Ubah kata sandi akun aktif
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       requestBody:
         required: true
         content:
@@ -180,24 +2275,58 @@ paths:
       responses:
         "200":
           description: Kata sandi diperbarui
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
         "400":
-          description: Kata sandi lama salah
+          description: INVALID_CURRENT_PASSWORD
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "422":
-          description: Validasi gagal
+          description: VALIDATION_ERROR atau PASSWORD_CONFIRMATION_MISMATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/me:
     get:
-      tags: [Auth]
+      tags: [Legacy · Health & Auth]
       summary: Ambil profil pengguna, device terikat, dan status wajah
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Profil pengguna
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user: { $ref: "#/components/schemas/UserSummary" }
+                          device:
+                            allOf:
+                              - $ref: "#/components/schemas/LegacyDevice"
+                            nullable: true
+                          face:
+                            type: object
+                            properties:
+                              status: { type: string }
+                              is_locked: { type: boolean }
+                              model_version: { type: string, nullable: true }
+                              consent_agreed_at: { type: string, nullable: true }
+
   /api/me/settings:
     patch:
-      tags: [Auth]
+      tags: [Legacy · Health & Auth]
       summary: Perbarui preferensi pengingat kelas
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       requestBody:
         required: true
         content:
@@ -210,17 +2339,106 @@ paths:
       responses:
         "200":
           description: Pengaturan diperbarui
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          reminder_enabled: { type: boolean }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/notifications:
+    get:
+      tags: [Legacy · Student & Attendance]
+      summary: Daftar 50 notifikasi terbaru pengguna
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+      responses:
+        "200":
+          description: Daftar notifikasi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
+  /api/notifications/{id}/read:
+    patch:
+      tags: [Legacy · Student & Attendance]
+      summary: Tandai notifikasi sebagai sudah dibaca
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Notifikasi ditandai dibaca
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "404":
+          description: NOTIFICATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
+  /api/leaves/{id}/attachment:
+    get:
+      tags: [Legacy · Leaves]
+      summary: Unduh lampiran surat (pemilik, dosen pengampu, atau admin)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: File lampiran
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: ATTACHMENT_NOT_FOUND atau FILE_MISSING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/face/status:
     get:
-      tags: [Face]
+      tags: [Legacy · Face]
       summary: Cek status registrasi wajah mahasiswa
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Status wajah
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/face/register:
     post:
-      tags: [Face]
+      tags: [Legacy · Face]
       summary: Simpan persetujuan dan metadata/template wajah on-device
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       requestBody:
         required: true
         content:
@@ -230,7 +2448,7 @@ paths:
               required: [consent_agreed]
               properties:
                 consent_agreed: { type: boolean, example: true }
-                model_version: { type: string, example: "mobilefacenet-v1" }
+                model_version: { type: string, default: "tflite-facenet-v1", example: "tflite-facenet-v1" }
                 face_template_hash: { type: string }
                 embedding_vector:
                   type: array
@@ -238,45 +2456,98 @@ paths:
       responses:
         "200":
           description: Wajah terdaftar
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
         "409":
           description: FACE_ALREADY_LOCKED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "422":
-          description: CONSENT_REQUIRED
+          description: CONSENT_REQUIRED atau VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "500":
+          description: ENCRYPTION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/face/template:
     get:
-      tags: [Face]
+      tags: [Legacy · Face]
       summary: Ambil cadangan vektor embedding terdekripsi untuk restore di HP terikat
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Template wajah
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
         "404":
           description: FACE_NOT_REGISTERED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "500":
+          description: DECRYPTION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/face/reregister-request:
     post:
-      tags: [Face]
+      tags: [Legacy · Face]
       summary: Ajukan daftar ulang wajah ke bagian akademik
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       requestBody:
+        required: false
         content:
           application/json:
             schema:
               type: object
               properties:
-                reason: { type: string }
+                reason: { type: string, example: "Ganti kacamata atau pencahayaan sebelumnya kurang jelas" }
       responses:
         "200":
           description: Permintaan dikirim
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "400":
+          description: FACE_NOT_REGISTERED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "409":
+          description: ALREADY_PENDING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/student/dashboard:
     get:
-      tags: [Student]
+      tags: [Legacy · Student & Attendance]
       summary: Dashboard beranda mahasiswa (sesi aktif, statistik 4 status, jadwal hari ini)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Data dashboard mahasiswa
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/student/schedules:
     get:
-      tags: [Student]
+      tags: [Legacy · Student & Attendance]
       summary: Jadwal kuliah mahasiswa per tanggal atau hari
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: date
           in: query
           schema: { type: string, format: date }
@@ -286,11 +2557,16 @@ paths:
       responses:
         "200":
           description: Daftar jadwal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/student/courses/{courseId}:
     get:
-      tags: [Student]
+      tags: [Legacy · Student & Attendance]
       summary: Detail mata kuliah dan progres kehadiran
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: courseId
           in: path
           required: true
@@ -298,11 +2574,26 @@ paths:
       responses:
         "200":
           description: Detail mata kuliah
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: NOT_ENROLLED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: COURSE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/student/attendances:
     get:
-      tags: [Student]
+      tags: [Legacy · Student & Attendance]
       summary: Riwayat presensi mahasiswa
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: status
           in: query
           schema:
@@ -314,11 +2605,21 @@ paths:
       responses:
         "200":
           description: Daftar riwayat presensi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "422":
+          description: INVALID_STATUS
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/student/attendances/{id}:
     get:
-      tags: [Student]
+      tags: [Legacy · Student & Attendance]
       summary: Detail satu presensi
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: id
           in: path
           required: true
@@ -326,32 +2627,21 @@ paths:
       responses:
         "200":
           description: Detail presensi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
         "404":
           description: ATTENDANCE_NOT_FOUND
-  /api/notifications:
-    get:
-      tags: [Student]
-      summary: Daftar notifikasi pengguna
-      responses:
-        "200":
-          description: Daftar notifikasi
-  /api/notifications/{id}/read:
-    patch:
-      tags: [Student]
-      summary: Tandai notifikasi sebagai sudah dibaca
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Notifikasi ditandai dibaca
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/sessions/{sessionId}/preflight:
     post:
-      tags: [Attendance]
+      tags: [Legacy · Student & Attendance]
       summary: Validasi GPS geofence dan keamanan HP, terbitkan challenge liveness 60 detik
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: sessionId
           in: path
           required: true
@@ -372,17 +2662,36 @@ paths:
       responses:
         "200":
           description: Preflight berhasil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
         "403":
-          description: NOT_ENROLLED, FACE_NOT_REGISTERED, DEVICE_SECURITY_VIOLATION
+          description: NOT_ENROLLED, FACE_NOT_REGISTERED, atau DEVICE_SECURITY_VIOLATION
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: SESSION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "409":
           description: SESSION_CLOSED atau ALREADY_ATTENDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "422":
           description: OUTSIDE_RADIUS atau GPS_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/sessions/{sessionId}/verify-failed:
     post:
-      tags: [Attendance]
+      tags: [Legacy · Student & Attendance]
       summary: Catat kegagalan verifikasi wajah di perangkat (maks 3x)
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: sessionId
           in: path
           required: true
@@ -399,15 +2708,41 @@ paths:
       responses:
         "200":
           description: Percobaan gagal dicatat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "404":
+          description: CHALLENGE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "409":
+          description: CHALLENGE_ALREADY_USED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "410":
           description: CHALLENGE_EXPIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "429":
           description: MAX_ATTEMPTS_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/sessions/{sessionId}/submit:
     post:
-      tags: [Attendance]
+      tags: [Legacy · Student & Attendance]
       summary: Kirim hasil verifikasi wajah & liveness on-device untuk mencatat hadir
       parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
         - name: sessionId
           in: path
           required: true
@@ -433,25 +2768,61 @@ paths:
                 completed_actions:
                   type: array
                   items: { type: string }
+                  example: ["blink", "turn_left"]
       responses:
         "201":
           description: Presensi berhasil dicatat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: DEVICE_MISMATCH atau DEVICE_SECURITY_VIOLATION
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: CHALLENGE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "409":
+          description: CHALLENGE_ALREADY_USED, SESSION_CLOSED, atau ALREADY_ATTENDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "410":
           description: CHALLENGE_EXPIRED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "422":
-          description: OUTSIDE_RADIUS atau FACE_VERIFICATION_FAILED
+          description: VALIDATION_ERROR, GPS_REQUIRED, OUTSIDE_RADIUS, atau FACE_VERIFICATION_FAILED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "429":
           description: MAX_ATTEMPTS_EXCEEDED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/student/leaves:
     get:
-      tags: [Leaves]
+      tags: [Legacy · Leaves]
       summary: Daftar pengajuan surat izin/sakit mahasiswa
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Daftar pengajuan surat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
     post:
-      tags: [Leaves]
+      tags: [Legacy · Leaves]
       summary: Ajukan surat izin/sakit dengan lampiran opsional (PDF/JPG/PNG maks 5 MB)
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       requestBody:
         required: true
         content:
@@ -467,46 +2838,78 @@ paths:
       responses:
         "201":
           description: Pengajuan surat berhasil dikirim
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: NOT_ENROLLED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: SESSION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "409":
+          description: DUPLICATE_LEAVE_REQUEST
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR, INVALID_UPLOAD, INVALID_FILE_TYPE, atau FILE_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/student/leaves/eligible-sessions:
     get:
-      tags: [Leaves]
+      tags: [Legacy · Leaves]
       summary: Daftar sesi kuliah yang bisa dipilih saat mengajukan surat
+      parameters:
+        - $ref: "#/components/parameters/DeviceIdHeader"
       responses:
         "200":
           description: Daftar sesi
-  /api/leaves/{id}/attachment:
-    get:
-      tags: [Leaves]
-      summary: Unduh lampiran surat (pemilik, dosen pengampu, atau admin)
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: File lampiran
-        "403":
-          description: FORBIDDEN
-        "404":
-          description: ATTACHMENT_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/locations:
     get:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Daftar lokasi kampus aktif (akses lecturer & admin)
       responses:
         "200":
           description: Daftar lokasi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          locations:
+                            type: array
+                            items: { $ref: "#/components/schemas/LegacyLocation" }
+
   /api/lecturer/classes/today:
     get:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Daftar kelas yang diampu dosen dan jumlah surat menunggu tinjauan
       responses:
         "200":
           description: Daftar kelas dosen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/lecturer/sessions:
     post:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Buka sesi presensi baru
       requestBody:
         required: true
@@ -518,16 +2921,38 @@ paths:
               properties:
                 course_id: { type: integer, example: 1 }
                 location_id: { type: integer, example: 1 }
-                duration_minutes: { type: integer, example: 45 }
-                on_time_tolerance_minutes: { type: integer, example: 15 }
+                duration_minutes: { type: integer, minimum: 1, example: 45 }
+                on_time_tolerance_minutes: { type: integer, minimum: 0, example: 15 }
       responses:
         "201":
           description: Sesi dibuka
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: LOCATION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
         "409":
           description: SESSION_ALREADY_OPEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/lecturer/sessions/{sessionId}/monitor:
     get:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Monitor kehadiran mahasiswa pada suatu sesi
       parameters:
         - name: sessionId
@@ -537,9 +2962,23 @@ paths:
       responses:
         "200":
           description: Data monitoring sesi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: SESSION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/lecturer/sessions/{sessionId}/manual-attendance:
     post:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Catat/ubah presensi mahasiswa secara manual (wajib alasan + log audit)
       parameters:
         - name: sessionId
@@ -554,15 +2993,34 @@ paths:
               type: object
               required: [student_id, status, reason]
               properties:
-                student_id: { type: integer }
+                student_id: { type: integer, example: 4 }
                 status: { $ref: "#/components/schemas/AttendanceStatus" }
-                reason: { type: string }
+                reason: { type: string, example: "Kamera HP mahasiswa bermasalah saat kelas" }
       responses:
         "200":
           description: Presensi manual disimpan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: SESSION_NOT_FOUND atau STUDENT_NOT_ENROLLED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/lecturer/sessions/{sessionId}/close:
     post:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Tutup sesi presensi dan tandai mahasiswa yang belum hadir sebagai tanpa_keterangan
       parameters:
         - name: sessionId
@@ -572,16 +3030,34 @@ paths:
       responses:
         "200":
           description: Sesi ditutup
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: SESSION_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/lecturer/leaves:
     get:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Daftar surat izin/sakit pada kelas yang diampu dosen
       responses:
         "200":
           description: Daftar surat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+
   /api/lecturer/leaves/{leaveId}:
     get:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Detail surat izin/sakit
       parameters:
         - name: leaveId
@@ -591,9 +3067,23 @@ paths:
       responses:
         "200":
           description: Detail surat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: LEAVE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+
   /api/lecturer/leaves/{leaveId}/review:
     post:
-      tags: [Lecturer]
+      tags: [Legacy · Lecturer]
       summary: Setujui atau tolak surat izin/sakit
       parameters:
         - name: leaveId
@@ -608,597 +3098,26 @@ paths:
               type: object
               required: [decision]
               properties:
-                decision: { type: string, enum: [approved, rejected] }
-                note: { type: string }
+                decision: { type: string, enum: [approved, rejected, approve, reject], example: approved }
+                note: { type: string, example: "Disetujui, lekas sembuh." }
       responses:
         "200":
           description: Hasil review disimpan
-  /api/admin/users/{userId}/reset-device:
-    post:
-      tags: [Admin]
-      summary: Reset device binding mahasiswa
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Device binding direset
-  /api/admin/users/{userId}/reset-password:
-    post:
-      tags: [Admin]
-      summary: Reset kata sandi pengguna
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [new_password]
-              properties:
-                new_password: { type: string, minLength: 8 }
-      responses:
-        "200":
-          description: Password direset
-  /api/admin/face-requests/{userId}/approve:
-    post:
-      tags: [Admin]
-      summary: Setujui permintaan daftar ulang wajah
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Daftar ulang disetujui
-  /api/admin/users/{userId}/face:
-    delete:
-      tags: [Admin]
-      summary: Hapus data biometrik wajah mahasiswa
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Data wajah dihapus
-  /api/admin/users:
-    get:
-      tags: [Admin]
-      summary: Daftar pengguna
-      parameters:
-        - name: role
-          in: query
-          schema: { type: string, enum: [student, lecturer, admin] }
-      responses:
-        "200":
-          description: Daftar pengguna
-    post:
-      tags: [Admin]
-      summary: Tambah pengguna baru
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [identity_number, password, role, full_name]
-              properties:
-                identity_number: { type: string }
-                password: { type: string, minLength: 8 }
-                role: { type: string, enum: [student, lecturer, admin] }
-                full_name: { type: string }
-                prodi: { type: string }
-                semester_active: { type: string }
-                class_name: { type: string }
-                academic_advisor_name: { type: string }
-      responses:
-        "201":
-          description: Pengguna dibuat
-  /api/admin/locations:
-    get:
-      tags: [Admin]
-      summary: Daftar lokasi kampus
-      responses:
-        "200":
-          description: Daftar lokasi
-    post:
-      tags: [Admin]
-      summary: Tambah lokasi kampus baru
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code, building_name, room_name, latitude, longitude]
-              properties:
-                code: { type: string }
-                building_name: { type: string }
-                room_name: { type: string }
-                latitude: { type: number }
-                longitude: { type: number }
-                radius_meters: { type: integer, default: 100 }
-      responses:
-        "201":
-          description: Lokasi dibuat
-  /api/admin/courses:
-    get:
-      tags: [Admin]
-      summary: Daftar mata kuliah
-      responses:
-        "200":
-          description: Daftar mata kuliah
-    post:
-      tags: [Admin]
-      summary: Tambah mata kuliah baru
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code, name, lecturer_id]
-              properties:
-                code: { type: string }
-                name: { type: string }
-                sks: { type: integer, default: 3 }
-                class_name: { type: string, default: "A" }
-                semester_label: { type: string }
-                lecturer_id: { type: integer }
-                default_location_id: { type: integer }
-                min_attendance_pct: { type: integer, default: 75 }
-                total_planned_meetings: { type: integer, default: 16 }
-      responses:
-        "201":
-          description: Mata kuliah dibuat
-  /api/admin/courses/{courseId}/enrollments:
-    post:
-      tags: [Admin]
-      summary: Daftarkan mahasiswa ke mata kuliah
-      parameters:
-        - name: courseId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [student_id]
-              properties:
-                student_id: { type: integer }
-      responses:
-        "201":
-          description: Mahasiswa didaftarkan
-  /api/admin/courses/{courseId}/schedules:
-    post:
-      tags: [Admin]
-      summary: Tambah jadwal mingguan mata kuliah
-      parameters:
-        - name: courseId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [day_of_week, start_time, end_time, location_id]
-              properties:
-                day_of_week: { type: integer, minimum: 1, maximum: 7 }
-                start_time: { type: string, example: "08:00:00" }
-                end_time: { type: string, example: "09:40:00" }
-                location_id: { type: integer }
-      responses:
-        "201":
-          description: Jadwal dibuat
-  /api/v1/health:
-    get:
-      tags: [Health]
-      summary: Cek kesehatan server (v1)
-      security: []
-      responses:
-        "200":
-          description: Service sehat
-  /api/v1/server-time:
-    get:
-      tags: [Health]
-      summary: Ambil waktu server Asia/Makassar (v1)
-      security: []
-      responses:
-        "200":
-          description: Waktu server
-  /api/v1/auth/login:
-    post:
-      tags: [Auth]
-      summary: Login v1 (Flutter RemoteApiService)
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [identifier, password]
-              properties:
-                identifier: { type: string, example: "220101001" }
-                password: { type: string, example: "password123" }
-                device_id: { type: string, example: "A1B2-C3D4" }
-                device_name: { type: string, example: "Pixel 7 Android 14" }
-      responses:
-        "200":
-          description: AuthResult (access_token, user, face_embedding, campus_locations, server_time)
-  /api/v1/me:
-    get:
-      tags: [Auth]
-      summary: Profil v1 (UserProfileBundle)
-      responses:
-        "200":
-          description: UserProfileBundle
-  /api/v1/auth/logout:
-    post:
-      tags: [Auth]
-      summary: Logout v1
-      responses:
-        "200":
-          description: Berhasil keluar
-  /api/v1/face/enroll:
-    post:
-      tags: [Face]
-      summary: Simpan centroid embedding wajah on-device (v1)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [model_version, sample_count, embedding]
-              properties:
-                model_version: { type: string, example: "mobilefacenet_v1" }
-                sample_count: { type: integer, example: 3 }
-                embedding:
-                  type: array
-                  items: { type: number }
-      responses:
-        "200":
-          description: User terupdate dengan has_face_profile=true
-  /api/v1/classes/today:
-    get:
-      tags: [Student]
-      summary: Daftar kelas mahasiswa hari ini (v1)
-      responses:
-        "200":
-          description: List TodayClassSchedule
-  /api/v1/sessions/{sessionId}/challenge:
-    post:
-      tags: [Attendance]
-      summary: Minta challenge_token 60 detik sebelum verifikasi liveness (v1)
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                device_id: { type: string }
-      responses:
-        "200":
-          description: challenge_token dan expires_at
-  /api/v1/sessions/{sessionId}/attend:
-    post:
-      tags: [Attendance]
-      summary: Kirim hasil verifikasi wajah & liveness on-device (v1)
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [challenge_token, device_id, similarity_score, liveness_passed, liveness_actions, location]
-              properties:
-                challenge_token: { type: string }
-                device_id: { type: string }
-                similarity_score: { type: number, example: 0.915 }
-                liveness_passed: { type: boolean, example: true }
-                liveness_actions:
-                  type: array
-                  items: { type: string }
-                location:
-                  type: object
-                  properties:
-                    latitude: { type: number }
-                    longitude: { type: number }
-                    accuracy: { type: number }
-                    is_mock_location: { type: boolean }
-      responses:
-        "201":
-          description: AttendanceSubmissionResult
-  /api/v1/leaves:
-    get:
-      tags: [Leaves]
-      summary: Daftar surat izin/sakit mahasiswa (v1)
-      responses:
-        "200":
-          description: Daftar LeaveRequest
-    post:
-      tags: [Leaves]
-      summary: Ajukan surat izin/sakit (v1)
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [session_id, leave_type, reason, attachment]
-              properties:
-                session_id: { type: integer }
-                leave_type: { type: string, enum: [SAKIT, IZIN] }
-                reason: { type: string }
-                attachment: { type: string, format: binary }
-      responses:
-        "201":
-          description: LeaveRequest dibuat
-  /api/v1/leaves/{id}/attachment:
-    get:
-      tags: [Leaves]
-      summary: Unduh lampiran surat (v1)
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: File lampiran
-  /api/v1/attendance/history:
-    get:
-      tags: [Student]
-      summary: Ringkasan & riwayat presensi mahasiswa (v1)
-      responses:
-        "200":
-          description: summaries dan records
-  /api/v1/lecturer/classes/today:
-    get:
-      tags: [Lecturer]
-      summary: Daftar kelas dosen hari ini (v1)
-      responses:
-        "200":
-          description: List TodayClassSchedule
-  /api/v1/lecturer/sessions/open:
-    post:
-      tags: [Lecturer]
-      summary: Buka sesi presensi oleh dosen (v1)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [class_id, location_id, duration_minutes, late_tolerance_minutes]
-              properties:
-                class_id: { type: string, example: "5" }
-                location_id: { type: string, example: "1" }
-                duration_minutes: { type: integer, example: 45 }
-                late_tolerance_minutes: { type: integer, example: 15 }
-      responses:
-        "201":
-          description: AttendanceSession
-  /api/v1/lecturer/sessions/{sessionId}/close:
-    post:
-      tags: [Lecturer]
-      summary: Tutup sesi presensi oleh dosen (v1)
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: AttendanceSession
-  /api/v1/lecturer/sessions/{sessionId}/records:
-    get:
-      tags: [Lecturer]
-      summary: Daftar hadir mahasiswa pada sesi (v1)
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: List SessionStudentRosterItem
-  /api/v1/lecturer/sessions/{sessionId}/manual-attend:
-    post:
-      tags: [Lecturer]
-      summary: Presensi manual oleh dosen (v1)
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [student_id, status, note]
-              properties:
-                student_id: { type: string }
-                status: { type: string, enum: [HADIR, IZIN, SAKIT, ALPA] }
-                note: { type: string }
-      responses:
-        "200":
-          description: SessionStudentRosterItem
-  /api/v1/lecturer/leaves:
-    get:
-      tags: [Lecturer]
-      summary: Daftar surat izin/sakit untuk dosen (v1)
-      parameters:
-        - name: status
-          in: query
-          schema: { type: string, enum: [PENDING, APPROVED, REJECTED] }
-      responses:
-        "200":
-          description: List LeaveRequest
-  /api/v1/lecturer/leaves/{leaveId}/review:
-    patch:
-      tags: [Lecturer]
-      summary: Setujui atau tolak surat izin/sakit (v1)
-      parameters:
-        - name: leaveId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [decision]
-              properties:
-                decision: { type: string, enum: [APPROVED, REJECTED] }
-                review_note: { type: string }
-      responses:
-        "200":
-          description: LeaveRequest
-  /api/v1/me/settings:
-    patch:
-      tags: [Auth]
-      summary: Perbarui preferensi pengingat kelas (v1)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [reminder_enabled]
-              properties:
-                reminder_enabled: { type: boolean }
-      responses:
-        "200":
-          description: reminder_enabled terbaru
-  /api/v1/auth/change-password:
-    post:
-      tags: [Auth]
-      summary: Ubah kata sandi akun aktif dan cabut sesi lain (v1)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [current_password, new_password]
-              properties:
-                current_password: { type: string }
-                new_password: { type: string, minLength: 8 }
-                new_password_confirmation: { type: string }
-      responses:
-        "200":
-          description: Kata sandi diperbarui
-  /api/v1/face/reregister-request:
-    post:
-      tags: [Face]
-      summary: Ajukan permintaan daftar ulang wajah (v1)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [reason]
-              properties:
-                reason: { type: string, minLength: 5 }
-      responses:
-        "200":
-          description: Permintaan dikirim
-  /api/v1/notifications:
-    get:
-      tags: [Student]
-      summary: Daftar notifikasi pengguna (v1)
-      responses:
-        "200":
-          description: List AppNotificationItem
-  /api/v1/notifications/{id}/read:
-    patch:
-      tags: [Student]
-      summary: Tandai notifikasi sebagai sudah dibaca (v1)
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer }
-      responses:
-        "200":
-          description: Notifikasi ditandai dibaca
-  /api/admin/face-requests:
-    get:
-      tags: [Admin]
-      summary: Daftar profil & permintaan daftar ulang wajah
-      parameters:
-        - name: status
-          in: query
-          schema:
-            type: string
-            enum: [pending_reregistration, all, registered, unregistered, deleted]
-        - name: q
-          in: query
-          schema: { type: string }
-      responses:
-        "200":
-          description: Daftar permintaan reset wajah
-  /api/admin/face-audit-logs:
-    get:
-      tags: [Admin]
-      summary: Riwayat audit reset & penghapusan biometrik wajah
-      parameters:
-        - name: limit
-          in: query
-          schema: { type: integer, default: 50 }
-      responses:
-        "200":
-          description: Log audit wajah
-  /api/admin/face-requests/{userId}/reject:
-    post:
-      tags: [Admin]
-      summary: Tolak permintaan daftar ulang wajah mahasiswa
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [note]
-              properties:
-                note: { type: string, minLength: 3 }
-      responses:
-        "200":
-          description: Permintaan ditolak
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccessEnvelope" }
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "404":
+          description: LEAVE_NOT_FOUND
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+        "422":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }

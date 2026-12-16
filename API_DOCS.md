@@ -2,9 +2,10 @@
 
 Dokumentasi teknis resmi backend CodeIgniter 4.7 yang **telah disinkronkan penuh** dengan klien Flutter (`RemoteApiService` & `ApiJsonMapper` di `yuk-hadir-frontend`).
 
-> File pendukung di repositori:
-> - Spesifikasi OpenAPI 3.0.3: `docs/openapi.yaml`
-> - Postman Collection v2.1: `docs/yuk-hadir.postman_collection.json`
+> File & endpoint dokumentasi di repositori:
+> - **Swagger UI Interaktif**: `GET /docs` atau `GET /swagger` (misal `http://localhost:8080/docs`)
+> - **Spesifikasi OpenAPI 3.0.3**: `docs/openapi.yaml` (tersedia langsung di `GET /docs/openapi.yaml`)
+> - **Postman Collection v2.1**: `docs/yuk-hadir.postman_collection.json`
 
 ---
 
@@ -66,7 +67,7 @@ Password untuk semua akun demo: `password123`
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Publik | Cek status layanan & `server_time` |
 | `GET` | `/api/v1/server-time` | Publik | Ambil `server_time` |
-| `POST` | `/api/v1/auth/login` | Publik | Login (`identifier`, `password`, `device_id`, `device_name`) — *rate limit 10/menit* |
+| `POST` | `/api/v1/auth/login` | Publik | Login (`identifier`, `password`, `device_id` wajib untuk mahasiswa, `device_name`; akun `admin` ditolak `403 ROLE_NOT_SUPPORTED`) — *rate limit 10/menit* |
 | `GET` | `/api/v1/me` | Auth | Profil user, `face_embedding`, `campus_locations` |
 | `PATCH` | `/api/v1/me/settings` | Auth | Update preferensi pengingat kelas (`reminder_enabled`) |
 | `POST` | `/api/v1/auth/change-password` | Auth | Ubah kata sandi & cabut sesi lain — *rate limit 20/menit* |
@@ -92,6 +93,7 @@ Password untuk semua akun demo: `password123`
     "bound_device_id": "A1B2-C3D4",
     "has_face_profile": false,
     "face_is_locked": false,
+    "face_status": "unregistered",
     "face_enrolled_at": null
   },
   "face_embedding": null,
@@ -130,6 +132,7 @@ Password untuk semua akun demo: `password123`
   "similarity_score": 0.915,
   "liveness_passed": true,
   "liveness_actions": ["BLINK", "TURN_LEFT"],
+  "is_rooted": false,
   "location": {
     "latitude": -3.29862,
     "longitude": 114.58912,
@@ -149,7 +152,7 @@ Password untuk semua akun demo: `password123`
 | `POST` | `/api/v1/lecturer/sessions/open` | Lecturer | Buka sesi (`class_id`, `location_id`, `duration_minutes`, `late_tolerance_minutes`) |
 | `POST` | `/api/v1/lecturer/sessions/{sessionId}/close` | Lecturer | Tutup sesi & tandai yang belum presensi sebagai `tanpa_keterangan` (`ALPA`) |
 | `GET` | `/api/v1/lecturer/sessions/{sessionId}/records` | Lecturer | Daftar hadir mahasiswa (`roster`) pada sesi tersebut |
-| `POST` | `/api/v1/lecturer/sessions/{sessionId}/manual-attend` | Lecturer | Catat presensi manual (`student_id`, `status`, `note` wajib -> log audit) |
+| `POST` | `/api/v1/lecturer/sessions/{sessionId}/manual-attend` | Lecturer | Catat presensi manual (`student_id`, `status`: `HADIR`\|`TERLAMBAT`\|`IZIN`\|`SAKIT`\|`ALPA`, `note` wajib -> log audit) |
 | `GET` | `/api/v1/lecturer/leaves` | Lecturer | Daftar surat izin/sakit (`?status=PENDING\|APPROVED\|REJECTED`) |
 | `PATCH` | `/api/v1/lecturer/leaves/{leaveId}/review` | Lecturer | Review surat (`decision`: `APPROVED`\|`REJECTED`, `review_note`) |
 
@@ -183,25 +186,36 @@ Selain `/api/v1/...`, endpoint berikut tetap tersedia di prefix `/api`:
 | Code | HTTP | Penyebab |
 | :--- | :--- | :--- |
 | `INVALID_CREDENTIALS` | 401 | NIM/NIDN atau kata sandi salah |
-| `UNAUTHORIZED` / `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` / `TOKEN_REVOKED` | 401 | Token tidak valid / habis masa berlaku / sudah logout |
+| `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` / `TOKEN_REVOKED` | 401 | Token tidak ada / tidak valid / habis masa berlaku / sudah dicabut (`AuthFilter`) |
+| `ACCOUNT_INACTIVE` | 401 / 403 | Akun tidak aktif (`401` di `AuthFilter`, `403` saat login) |
+| `ROLE_NOT_SUPPORTED` | 403 | Akun `admin` login melalui `/api/v1/auth/login` (khusus aplikasi mobile) |
+| `DEVICE_ID_REQUIRED` | 422 | Mahasiswa tidak mengirim `device_id` saat login |
 | `DEVICE_MISMATCH` | 403 | HP tidak sesuai device binding akun mahasiswa (aturan 1:1) |
 | `FACE_LOCKED` | 403 | Profil wajah sudah terkunci (tidak bisa daftar ulang tanpa reset admin) |
+| `FACE_NOT_REGISTERED` | 400 / 403 | Profil wajah belum terdaftar (`400` saat ajukan daftar ulang, `403` saat minta challenge) |
 | `CHALLENGE_EXPIRED` | 403 | Token challenge 60 detik sudah habis atau sudah dipakai |
 | `FACE_MISMATCH` | 403 | Skor kemiripan wajah di bawah threshold (`0.75`) |
 | `MOCK_LOCATION_DETECTED` | 403 | Fake GPS terdeteksi |
 | `OUTSIDE_CAMPUS_RADIUS` | 403 | Posisi di luar radius geofence kampus |
+| `DEVICE_SECURITY_VIOLATION` | 403 | Perangkat terdeteksi root/jailbreak |
 | `FORBIDDEN` | 403 | Role atau kepemilikan resource tidak sesuai |
+| `VALIDATION_ERROR` | 422 | Parameter atau field wajib tidak valid / kosong |
+| `INVALID_CURRENT_PASSWORD` | 400 | Kata sandi saat ini tidak cocok saat ganti password |
+| `PASSWORD_CONFIRMATION_MISMATCH` | 422 | Konfirmasi kata sandi baru tidak cocok |
 | `INVALID_EMBEDDING` | 400 | Vektor embedding wajah kosong / tidak valid |
 | `SESSION_CLOSED` | 400 | Sesi sudah ditutup atau melewati `closes_at` |
-| `LIVENESS_REQUIRED` | 400 | Aksi liveness (< 2 aksi atau `liveness_passed = false`) |
+| `GPS_REQUIRED` | 400 | Koordinat GPS (`latitude`/`longitude`) tidak dikirim atau tidak numerik |
+| `LIVENESS_REQUIRED` | 400 | Aksi liveness (< 2 aksi valid atau `liveness_passed = false`) |
 | `POOR_GPS_ACCURACY` | 400 | Akurasi GPS > 50 meter |
 | `INVALID_ATTACHMENT` | 400 | Lampiran surat wajib PDF/JPG/PNG maksimal 5 MB |
 | `NOTE_REQUIRED` | 400 | Catatan/alasan wajib diisi saat presensi manual |
+| `SESSION_ALREADY_OPEN` | 409 | Sesi presensi untuk kelas tersebut masih aktif/terbuka |
 | `ALREADY_ATTENDED` | 409 | Mahasiswa sudah tercatat di sesi tersebut |
+| `ALREADY_PENDING` | 409 | Pengajuan daftar ulang wajah masih berstatus `pending_reregistration` |
 | `DUPLICATE_LEAVE_REQUEST` | 409 | Pengajuan surat izin/sakit untuk sesi ini sudah ada |
-| `DEVICE_SECURITY_VIOLATION` | 403 | Perangkat terdeteksi root/jailbreak |
 | `RATE_LIMIT_EXCEEDED` | 429 | Terlalu banyak permintaan dalam 1 menit (`Retry-After` header disertakan) |
-| `NOT_FOUND` / `SESSION_NOT_FOUND` | 404 | Data tidak ditemukan |
+| `NOT_FOUND` / `SESSION_NOT_FOUND` / `ATTACHMENT_NOT_FOUND` / `FILE_MISSING` | 404 | Data, sesi, atau file lampiran tidak ditemukan |
+| `ENCRYPTION_ERROR` / `LOCATION_NOT_FOUND` | 500 | Konfigurasi enkripsi server gagal atau referensi lokasi sesi hilang |
 
 ---
 
@@ -210,7 +224,7 @@ Selain `/api/v1/...`, endpoint berikut tetap tersedia di prefix `/api`:
 1. Set di `.env` server:
    - `CI_ENVIRONMENT = production`
    - `app.baseURL = 'https://api.domain-anda.ac.id/'`
-   - `app.forceGlobalSecureRequests = true`
+   - `app.forceGlobalSecureRequests = true` *(set `false` / `FORCE_HTTPS=false` apabila TLS/HTTPS diakhiri di reverse proxy seperti Render agar tidak terjadi infinite redirect)*
    - `jwt.secret = '<minimal-32-karakter-acak>'` (wajib; `JwtService` menolak start tanpa secret kuat di production)
    - `encryption.key = 'hex2bin:<64-hex-chars>'`
    - `cors.allowedOrigins = 'https://admin.domain-anda.ac.id'` (opsional bila ada web admin)
