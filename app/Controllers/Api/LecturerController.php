@@ -29,57 +29,69 @@ class LecturerController extends ApiBaseController
         $nowDb      = ServerTime::toDb($now);
         $dow        = ServerTime::dayOfWeekIso($now);
 
-        $courses       = (new CourseModel())->where('lecturer_id', $lecturerId)->findAll();
-        $scheduleModel = new CourseScheduleModel();
-        $sessionModel  = new AttendanceSessionModel();
-        $locationModel = new LocationModel();
-
+        $courses      = (new CourseModel())->where('lecturer_id', $lecturerId)->findAll();
         $todayClasses = [];
-        $courseIds    = [];
+        $courseIds    = array_map(static fn (array $c): int => (int) $c['id'], $courses);
 
-        foreach ($courses as $course) {
-            $courseId    = (int) $course['id'];
-            $courseIds[] = $courseId;
+        if ($courseIds !== []) {
+            $scheduleModel = new CourseScheduleModel();
+            $sessionModel  = new AttendanceSessionModel();
+            $locationModel = new LocationModel();
 
-            $todaySch = $scheduleModel
-                ->where('course_id', $courseId)
-                ->where('day_of_week', $dow)
-                ->orderBy('start_time', 'ASC')
-                ->first();
+            $todaySchedulesByCourse = [];
+            foreach ($scheduleModel->whereIn('course_id', $courseIds)->where('day_of_week', $dow)->orderBy('start_time', 'ASC')->findAll() as $sch) {
+                $cid = (int) $sch['course_id'];
+                if (! isset($todaySchedulesByCourse[$cid])) {
+                    $todaySchedulesByCourse[$cid] = $sch;
+                }
+            }
 
-            $openSession = $sessionModel
-                ->where('course_id', $courseId)
-                ->where('status', 'open')
-                ->where('expires_at >=', $nowDb)
-                ->first();
+            $openSessionsByCourse = [];
+            foreach ($sessionModel->whereIn('course_id', $courseIds)->where('status', 'open')->where('expires_at >=', $nowDb)->orderBy('id', 'ASC')->findAll() as $sess) {
+                $cid = (int) $sess['course_id'];
+                if (! isset($openSessionsByCourse[$cid])) {
+                    $openSessionsByCourse[$cid] = $sess;
+                }
+            }
 
-            $locationId = $openSession
-                ? (int) $openSession['location_id']
-                : ($todaySch ? (int) $todaySch['location_id'] : (int) ($course['default_location_id'] ?? 0));
-            $location = $locationId > 0 ? $locationModel->find($locationId) : null;
+            $locationsById = [];
+            foreach ($locationModel->findAll() as $loc) {
+                $locationsById[(int) $loc['id']] = $loc;
+            }
 
-            $todayClasses[] = [
-                'course_id'      => $courseId,
-                'course_code'    => $course['code'],
-                'course_name'    => $course['name'],
-                'class_name'     => $course['class_name'],
-                'sks'            => (int) $course['sks'],
-                'scheduled_today' => $todaySch !== null,
-                'start_time'     => $todaySch ? substr($todaySch['start_time'], 0, 5) : null,
-                'end_time'       => $todaySch ? substr($todaySch['end_time'], 0, 5) : null,
-                'location'       => $location ? [
-                    'id'            => (int) $location['id'],
-                    'building_name' => $location['building_name'],
-                    'room_name'     => $location['room_name'],
-                ] : null,
-                'session_status' => $openSession ? 'open' : 'not_opened',
-                'open_session'   => $openSession ? [
-                    'session_id'     => (int) $openSession['id'],
-                    'meeting_number' => (int) $openSession['meeting_number'],
-                    'opened_at'      => $openSession['opened_at'],
-                    'expires_at'     => $openSession['expires_at'],
-                ] : null,
-            ];
+            foreach ($courses as $course) {
+                $courseId    = (int) $course['id'];
+                $todaySch    = $todaySchedulesByCourse[$courseId] ?? null;
+                $openSession = $openSessionsByCourse[$courseId] ?? null;
+
+                $locationId = $openSession
+                    ? (int) $openSession['location_id']
+                    : ($todaySch ? (int) $todaySch['location_id'] : (int) ($course['default_location_id'] ?? 0));
+                $location = $locationId > 0 ? ($locationsById[$locationId] ?? null) : null;
+
+                $todayClasses[] = [
+                    'course_id'       => $courseId,
+                    'course_code'     => $course['code'],
+                    'course_name'     => $course['name'],
+                    'class_name'      => $course['class_name'],
+                    'sks'             => (int) $course['sks'],
+                    'scheduled_today' => $todaySch !== null,
+                    'start_time'      => $todaySch ? substr($todaySch['start_time'], 0, 5) : null,
+                    'end_time'        => $todaySch ? substr($todaySch['end_time'], 0, 5) : null,
+                    'location'        => $location ? [
+                        'id'            => (int) $location['id'],
+                        'building_name' => $location['building_name'],
+                        'room_name'     => $location['room_name'],
+                    ] : null,
+                    'session_status'  => $openSession ? 'open' : 'not_opened',
+                    'open_session'    => $openSession ? [
+                        'session_id'     => (int) $openSession['id'],
+                        'meeting_number' => (int) $openSession['meeting_number'],
+                        'opened_at'      => $openSession['opened_at'],
+                        'expires_at'     => $openSession['expires_at'],
+                    ] : null,
+                ];
+            }
         }
 
         $pendingLeavesCount = 0;
@@ -217,9 +229,9 @@ class LecturerController extends ApiBaseController
 
         // Notify enrolled students
         $enrollments = (new CourseEnrollmentModel())->where('course_id', $courseId)->findAll();
-        $notifModel  = new NotificationModel();
+        $notifRows   = [];
         foreach ($enrollments as $enr) {
-            $notifModel->insert([
+            $notifRows[] = [
                 'user_id'      => (int) $enr['student_id'],
                 'type'         => 'class_started',
                 'title'        => 'Kelas dimulai',
@@ -227,7 +239,10 @@ class LecturerController extends ApiBaseController
                 'reference_id' => $sessionId,
                 'is_read'      => 0,
                 'created_at'   => $nowDb,
-            ]);
+            ];
+        }
+        if ($notifRows !== []) {
+            (new NotificationModel())->insertBatch($notifRows);
         }
 
         return $this->created([
@@ -397,47 +412,57 @@ class LecturerController extends ApiBaseController
 
         $previousStatus = $existing['status'] ?? null;
         $isLate         = ($status === AttendanceStatus::HADIR && $nowDb > $session['on_time_deadline_at']) ? 1 : 0;
+        $db             = db_connect();
+        $recordId       = 0;
 
-        if ($existing) {
-            $recordId = (int) $existing['id'];
-            $recordModel->update($recordId, [
-                'status'     => $status,
-                'is_late'    => $isLate,
-                'is_manual'  => 1,
-                'note'       => $reason,
-                'updated_at' => $nowDb,
+        $db->transBegin();
+        try {
+            if ($existing) {
+                $recordId = (int) $existing['id'];
+                $recordModel->update($recordId, [
+                    'status'     => $status,
+                    'is_late'    => $isLate,
+                    'is_manual'  => 1,
+                    'note'       => $reason,
+                    'updated_at' => $nowDb,
+                ]);
+            } else {
+                $recordId = (int) $recordModel->insert([
+                    'attendance_code'       => AttendanceCodeGenerator::generate($now),
+                    'session_id'            => $sessionId,
+                    'student_id'            => $studentId,
+                    'status'                => $status,
+                    'is_late'               => $isLate,
+                    'recorded_at'           => $nowDb,
+                    'latitude'              => null,
+                    'longitude'             => null,
+                    'distance_meters'       => null,
+                    'gps_accuracy_meters'   => null,
+                    'face_similarity_score' => null,
+                    'liveness_passed'       => 0,
+                    'is_manual'             => 1,
+                    'note'                  => $reason,
+                    'created_at'            => $nowDb,
+                    'updated_at'            => $nowDb,
+                ]);
+            }
+
+            (new AttendanceAuditLogModel())->insert([
+                'attendance_record_id' => $recordId,
+                'session_id'           => $sessionId,
+                'student_id'           => $studentId,
+                'actor_id'             => $lecturerId,
+                'previous_status'      => $previousStatus,
+                'new_status'           => $status,
+                'reason'               => $reason,
+                'created_at'           => $nowDb,
             ]);
-        } else {
-            $recordId = (int) $recordModel->insert([
-                'attendance_code'       => AttendanceCodeGenerator::generate($now),
-                'session_id'            => $sessionId,
-                'student_id'            => $studentId,
-                'status'                => $status,
-                'is_late'               => $isLate,
-                'recorded_at'           => $nowDb,
-                'latitude'              => null,
-                'longitude'             => null,
-                'distance_meters'       => null,
-                'gps_accuracy_meters'   => null,
-                'face_similarity_score' => null,
-                'liveness_passed'       => 0,
-                'is_manual'             => 1,
-                'note'                  => $reason,
-                'created_at'            => $nowDb,
-                'updated_at'            => $nowDb,
-            ]);
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
         }
-
-        (new AttendanceAuditLogModel())->insert([
-            'attendance_record_id' => $recordId,
-            'session_id'           => $sessionId,
-            'student_id'           => $studentId,
-            'actor_id'             => $lecturerId,
-            'previous_status'      => $previousStatus,
-            'new_status'           => $status,
-            'reason'               => $reason,
-            'created_at'           => $nowDb,
-        ]);
 
         return $this->ok([
             'attendance_record_id' => $recordId,
@@ -601,69 +626,78 @@ class LecturerController extends ApiBaseController
 
         $now   = ServerTime::now();
         $nowDb = ServerTime::toDb($now);
+        $db    = db_connect();
 
-        $leaveModel->update($leaveId, [
-            'status'        => $decision,
-            'reviewed_by'   => $lecturerId,
-            'reviewer_note' => $note !== '' ? $note : null,
-            'reviewed_at'   => $nowDb,
-            'updated_at'    => $nowDb,
-        ]);
+        $db->transBegin();
+        try {
+            $leaveModel->update($leaveId, [
+                'status'        => $decision,
+                'reviewed_by'   => $lecturerId,
+                'reviewer_note' => $note !== '' ? $note : null,
+                'reviewed_at'   => $nowDb,
+                'updated_at'    => $nowDb,
+            ]);
 
-        if ($decision === 'approved') {
-            $recordModel = new AttendanceRecordModel();
-            $existing    = $recordModel
-                ->where('session_id', (int) $leave['session_id'])
-                ->where('student_id', (int) $leave['student_id'])
-                ->first();
+            if ($decision === 'approved') {
+                $recordModel = new AttendanceRecordModel();
+                $existing    = $recordModel
+                    ->where('session_id', (int) $leave['session_id'])
+                    ->where('student_id', (int) $leave['student_id'])
+                    ->first();
 
-            $targetStatus = $leave['type']; // 'izin' or 'sakit'
-            $recordNote   = 'Surat ' . $targetStatus . ' disetujui dosen.';
+                $targetStatus = $leave['type']; // 'izin' or 'sakit'
+                $recordNote   = 'Surat ' . $targetStatus . ' disetujui dosen.';
 
-            if ($existing) {
-                $recordModel->update((int) $existing['id'], [
-                    'status'     => $targetStatus,
-                    'is_late'    => 0,
-                    'note'       => $recordNote,
-                    'updated_at' => $nowDb,
-                ]);
-            } else {
-                $recordModel->insert([
-                    'attendance_code'       => AttendanceCodeGenerator::generate($now),
-                    'session_id'            => (int) $leave['session_id'],
-                    'student_id'            => (int) $leave['student_id'],
-                    'status'                => $targetStatus,
-                    'is_late'               => 0,
-                    'recorded_at'           => $nowDb,
-                    'latitude'              => null,
-                    'longitude'             => null,
-                    'distance_meters'       => null,
-                    'gps_accuracy_meters'   => null,
-                    'face_similarity_score' => null,
-                    'liveness_passed'       => 0,
-                    'is_manual'             => 0,
-                    'note'                  => $recordNote,
-                    'created_at'            => $nowDb,
-                    'updated_at'            => $nowDb,
-                ]);
+                if ($existing) {
+                    $recordModel->update((int) $existing['id'], [
+                        'status'     => $targetStatus,
+                        'is_late'    => 0,
+                        'note'       => $recordNote,
+                        'updated_at' => $nowDb,
+                    ]);
+                } else {
+                    $recordModel->insert([
+                        'attendance_code'       => AttendanceCodeGenerator::generate($now),
+                        'session_id'            => (int) $leave['session_id'],
+                        'student_id'            => (int) $leave['student_id'],
+                        'status'                => $targetStatus,
+                        'is_late'               => 0,
+                        'recorded_at'           => $nowDb,
+                        'latitude'              => null,
+                        'longitude'             => null,
+                        'distance_meters'       => null,
+                        'gps_accuracy_meters'   => null,
+                        'face_similarity_score' => null,
+                        'liveness_passed'       => 0,
+                        'is_manual'             => 0,
+                        'note'                  => $recordNote,
+                        'created_at'            => $nowDb,
+                        'updated_at'            => $nowDb,
+                    ]);
+                }
             }
-        }
 
-        (new NotificationModel())->insert([
-            'user_id'      => (int) $leave['student_id'],
-            'type'         => 'leave_reviewed',
-            'title'        => $decision === 'approved' ? 'Surat disetujui' : 'Surat ditolak',
-            'body'         => sprintf(
-                'Pengajuan %s untuk %s %s.%s',
-                $leave['type'],
-                $course['name'],
-                $decision === 'approved' ? 'disetujui' : 'ditolak',
-                $note !== '' ? ' Catatan: ' . $note : ''
-            ),
-            'reference_id' => $leaveId,
-            'is_read'      => 0,
-            'created_at'   => $nowDb,
-        ]);
+            (new NotificationModel())->insert([
+                'user_id'      => (int) $leave['student_id'],
+                'type'         => 'leave_reviewed',
+                'title'        => $decision === 'approved' ? 'Surat disetujui' : 'Surat ditolak',
+                'body'         => sprintf(
+                    'Pengajuan %s untuk %s %s.%s',
+                    $leave['type'],
+                    $course['name'],
+                    $decision === 'approved' ? 'disetujui' : 'ditolak',
+                    $note !== '' ? ' Catatan: ' . $note : ''
+                ),
+                'reference_id' => $leaveId,
+                'is_read'      => 0,
+                'created_at'   => $nowDb,
+            ]);
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
+        }
 
         return $this->ok([
             'id'            => $leaveId,

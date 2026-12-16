@@ -165,4 +165,58 @@ final class V1SerializerTest extends CIUnitTestCase
         $this->assertFalse($out['is_read']);
         $this->assertSame('2026-12-15T08:00:00+08:00', $out['created_at']);
     }
+
+    public function testTodayClassParsesSemesterWithoutMatchingAcademicYear(): void
+    {
+        $location = [
+            'id'            => 1,
+            'building_name' => 'Gedung FT ULM',
+            'room_name'     => 'Lab RPL',
+            'latitude'      => -3.289184,
+            'longitude'     => 114.594804,
+            'radius_meters' => 120,
+        ];
+        $baseCourse = [
+            'id'         => 1,
+            'code'       => 'ULM-TI501',
+            'name'       => 'Pemrograman Mobile',
+            'class_name' => 'TI-A',
+        ];
+
+        $yearOnly = V1Serializer::todayClass(
+            array_merge($baseCourse, ['semester_label' => 'Ganjil 2026/2027']),
+            ['full_name' => 'Dr. Rahmad'],
+            $location,
+            null,
+            20,
+            null,
+            null,
+            null
+        );
+        $this->assertSame(5, $yearOnly['semester']);
+
+        $withPrefix = V1Serializer::todayClass(
+            array_merge($baseCourse, ['semester_label' => '4 (Genap 2026/2027)']),
+            ['full_name' => 'Dr. Rahmad'],
+            $location,
+            null,
+            20,
+            null,
+            null,
+            null
+        );
+        $this->assertSame(4, $withPrefix['semester']);
+
+        $withWord = V1Serializer::todayClass(
+            array_merge($baseCourse, ['semester_label' => 'Semester 7 (Ganjil 2026/2027)']),
+            ['full_name' => 'Dr. Rahmad'],
+            $location,
+            null,
+            20,
+            null,
+            null,
+            null
+        );
+        $this->assertSame(7, $withWord['semester']);
+    }
 }

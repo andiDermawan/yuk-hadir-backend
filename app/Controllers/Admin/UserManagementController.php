@@ -108,33 +108,42 @@ class UserManagementController extends AdminBaseController
         }
 
         $nowDb = ServerTime::toDb();
+        $db    = db_connect();
 
-        (new UserDeviceModel())
-            ->where('user_id', $userId)
-            ->where('is_active', 1)
-            ->set([
-                'is_active'  => 0,
-                'revoked_at' => $nowDb,
-                'revoked_by' => $this->adminId(),
-                'updated_at' => $nowDb,
-            ])
-            ->update();
+        $db->transBegin();
+        try {
+            (new UserDeviceModel())
+                ->where('user_id', $userId)
+                ->where('is_active', 1)
+                ->set([
+                    'is_active'  => 0,
+                    'revoked_at' => $nowDb,
+                    'revoked_by' => $this->adminId(),
+                    'updated_at' => $nowDb,
+                ])
+                ->update();
 
-        (new PersonalAccessTokenModel())
-            ->where('user_id', $userId)
-            ->where('revoked_at', null)
-            ->set(['revoked_at' => $nowDb])
-            ->update();
+            (new PersonalAccessTokenModel())
+                ->where('user_id', $userId)
+                ->where('revoked_at', null)
+                ->set(['revoked_at' => $nowDb])
+                ->update();
 
-        (new NotificationModel())->insert([
-            'user_id'      => $userId,
-            'type'         => 'device_reset',
-            'title'        => 'Perangkat direset',
-            'body'         => 'Ikatan perangkat HP Anda telah direset oleh bagian akademik. Silakan login kembali di HP baru.',
-            'reference_id' => $userId,
-            'is_read'      => 0,
-            'created_at'   => $nowDb,
-        ]);
+            (new NotificationModel())->insert([
+                'user_id'      => $userId,
+                'type'         => 'device_reset',
+                'title'        => 'Perangkat direset',
+                'body'         => 'Ikatan perangkat HP Anda telah direset oleh bagian akademik. Silakan login kembali di HP baru.',
+                'reference_id' => $userId,
+                'is_read'      => 0,
+                'created_at'   => $nowDb,
+            ]);
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
+        }
 
         return redirect()->back()->with('success', 'Device binding untuk ' . $user['full_name'] . ' berhasil direset.');
     }
@@ -152,16 +161,26 @@ class UserManagementController extends AdminBaseController
         }
 
         $nowDb = ServerTime::toDb();
-        (new UserModel())->update($userId, [
-            'password_hash' => password_hash($newPassword, PASSWORD_BCRYPT),
-            'updated_at'    => $nowDb,
-        ]);
+        $db    = db_connect();
 
-        (new PersonalAccessTokenModel())
-            ->where('user_id', $userId)
-            ->where('revoked_at', null)
-            ->set(['revoked_at' => $nowDb])
-            ->update();
+        $db->transBegin();
+        try {
+            (new UserModel())->update($userId, [
+                'password_hash' => password_hash($newPassword, PASSWORD_BCRYPT),
+                'updated_at'    => $nowDb,
+            ]);
+
+            (new PersonalAccessTokenModel())
+                ->where('user_id', $userId)
+                ->where('revoked_at', null)
+                ->set(['revoked_at' => $nowDb])
+                ->update();
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
+        }
 
         return redirect()->back()->with('success', 'Kata sandi ' . $user['full_name'] . ' berhasil direset.');
     }

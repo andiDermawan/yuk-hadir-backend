@@ -43,58 +43,111 @@ class StudentV1Controller extends V1BaseController
 
         $classes = [];
         if ($enrollments !== []) {
-            $courseIds      = array_map(static fn (array $e): int => (int) $e['course_id'], $enrollments);
-            $courseModel    = new CourseModel();
-            $userModel      = new UserModel();
-            $locationModel  = new LocationModel();
-            $scheduleModel  = new CourseScheduleModel();
-            $sessionModel   = new AttendanceSessionModel();
-            $recordModel    = new AttendanceRecordModel();
-            $enrollModel    = new CourseEnrollmentModel();
+            $db            = db_connect();
+            $courseIds     = array_values(array_unique(array_map(static fn (array $e): int => (int) $e['course_id'], $enrollments)));
+            $courseModel   = new CourseModel();
+            $userModel     = new UserModel();
+            $locationModel = new LocationModel();
+            $scheduleModel = new CourseScheduleModel();
+            $sessionModel  = new AttendanceSessionModel();
+            $recordModel   = new AttendanceRecordModel();
 
             $courses = $courseModel->whereIn('id', $courseIds)->orderBy('id', 'ASC')->findAll();
 
-            // Check if any course has a schedule today; if at least one does, filter or prioritize today's,
-            // while always keeping courses with an open session today visible.
-            $todaySchedulesByCourse = [];
-            foreach ($scheduleModel->whereIn('course_id', $courseIds)->where('day_of_week', $dow)->findAll() as $sch) {
-                $todaySchedulesByCourse[(int) $sch['course_id']] = $sch;
+            $todaySchedulesByCourse    = [];
+            $fallbackSchedulesByCourse = [];
+            foreach ($scheduleModel->whereIn('course_id', $courseIds)->orderBy('day_of_week', 'ASC')->orderBy('id', 'ASC')->findAll() as $sch) {
+                $cid = (int) $sch['course_id'];
+                if ((int) $sch['day_of_week'] === $dow && ! isset($todaySchedulesByCourse[$cid])) {
+                    $todaySchedulesByCourse[$cid] = $sch;
+                }
+                if (! isset($fallbackSchedulesByCourse[$cid])) {
+                    $fallbackSchedulesByCourse[$cid] = $sch;
+                }
             }
 
+            $openSessionsByCourse  = [];
+            $todaySessionsByCourse = [];
+            $candidateSessions     = $sessionModel
+                ->whereIn('course_id', $courseIds)
+                ->groupStart()
+                    ->where('status', 'open')
+                    ->orWhere('session_date', $today)
+                ->groupEnd()
+                ->orderBy('id', 'DESC')
+                ->findAll();
+            foreach ($candidateSessions as $sess) {
+                $cid = (int) $sess['course_id'];
+                if ($sess['status'] === 'open' && ! isset($openSessionsByCourse[$cid])) {
+                    $openSessionsByCourse[$cid] = $sess;
+                }
+                if ($sess['session_date'] === $today && ! isset($todaySessionsByCourse[$cid])) {
+                    $todaySessionsByCourse[$cid] = $sess;
+                }
+            }
+
+            $lecturerIds = array_values(array_unique(array_map(static fn (array $c): int => (int) $c['lecturer_id'], $courses)));
+            $lecturersById = [];
+            if ($lecturerIds !== []) {
+                foreach ($userModel->whereIn('id', $lecturerIds)->findAll() as $lect) {
+                    $lecturersById[(int) $lect['id']] = $lect;
+                }
+            }
+
+            $locations     = $locationModel->orderBy('id', 'ASC')->findAll();
+            $locationsById = [];
+            $firstLocation = $locations[0] ?? null;
+            foreach ($locations as $loc) {
+                $locationsById[(int) $loc['id']] = $loc;
+            }
+
+            $enrollCountsByCourse = [];
+            $enrollCountRows      = $db->table('course_enrollments')
+                ->select('course_id, COUNT(*) AS cnt')
+                ->whereIn('course_id', $courseIds)
+                ->groupBy('course_id')
+                ->get()
+                ->getResultArray();
+            foreach ($enrollCountRows as $row) {
+                $enrollCountsByCourse[(int) $row['course_id']] = (int) $row['cnt'];
+            }
+
+            $visibleItems      = [];
+            $selectedSessionIds = [];
             foreach ($courses as $course) {
                 $courseId = (int) $course['id'];
-                $schedule = $todaySchedulesByCourse[$courseId]
-                    ?? $scheduleModel->where('course_id', $courseId)->orderBy('day_of_week', 'ASC')->first();
-
-                // Prefer open session; fallback to latest session created today
-                $session = $sessionModel
-                    ->where('course_id', $courseId)
-                    ->where('status', 'open')
-                    ->orderBy('id', 'DESC')
-                    ->first();
-
-                if (! $session) {
-                    $session = $sessionModel
-                        ->where('course_id', $courseId)
-                        ->where('session_date', $today)
-                        ->orderBy('id', 'DESC')
-                        ->first();
-                }
+                $schedule = $todaySchedulesByCourse[$courseId] ?? ($fallbackSchedulesByCourse[$courseId] ?? null);
+                $session  = $openSessionsByCourse[$courseId] ?? ($todaySessionsByCourse[$courseId] ?? null);
 
                 // If today has schedules, include courses scheduled today OR having a session today/open
                 if ($todaySchedulesByCourse !== [] && ! isset($todaySchedulesByCourse[$courseId]) && $session === null) {
                     continue;
                 }
 
-                $lecturer        = $userModel->find((int) $course['lecturer_id']);
-                $defaultLocId    = $schedule ? (int) $schedule['location_id'] : (int) ($course['default_location_id'] ?? 1);
-                $defaultLocation = $locationModel->find($defaultLocId) ?: $locationModel->first();
-                $sessionLocation = $session ? ($locationModel->find((int) $session['location_id']) ?: $defaultLocation) : null;
+                if ($session !== null) {
+                    $selectedSessionIds[] = (int) $session['id'];
+                }
 
-                $enrolledCount = $enrollModel->where('course_id', $courseId)->countAllResults();
-                $myRecord      = $session
-                    ? $recordModel->where('session_id', (int) $session['id'])->where('student_id', $studentId)->first()
+                $visibleItems[] = [$course, $schedule, $session];
+            }
+
+            $myRecordsBySession = [];
+            if ($selectedSessionIds !== []) {
+                foreach ($recordModel->whereIn('session_id', $selectedSessionIds)->where('student_id', $studentId)->findAll() as $rec) {
+                    $myRecordsBySession[(int) $rec['session_id']] = $rec;
+                }
+            }
+
+            foreach ($visibleItems as [$course, $schedule, $session]) {
+                $courseId        = (int) $course['id'];
+                $lecturer        = $lecturersById[(int) $course['lecturer_id']] ?? null;
+                $defaultLocId    = $schedule ? (int) $schedule['location_id'] : (int) ($course['default_location_id'] ?? 1);
+                $defaultLocation = $locationsById[$defaultLocId] ?? $firstLocation;
+                $sessionLocation = $session
+                    ? ($locationsById[(int) $session['location_id']] ?? $defaultLocation)
                     : null;
+                $enrolledCount   = $enrollCountsByCourse[$courseId] ?? 0;
+                $myRecord        = $session ? ($myRecordsBySession[(int) $session['id']] ?? null) : null;
 
                 if ($defaultLocation) {
                     $classes[] = V1Serializer::todayClass(
@@ -228,94 +281,17 @@ class StudentV1Controller extends V1BaseController
             return $this->v1Error('ALREADY_ATTENDED', 'Kamu sudah melakukan presensi untuk sesi ini.', 409);
         }
 
-        $locPayload = is_array($input['location'] ?? null) ? $input['location'] : $input;
-        $isRooted   = filter_var($input['is_rooted'] ?? $locPayload['is_rooted'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        if ($isRooted) {
-            return $this->v1Error(
-                'DEVICE_SECURITY_VIOLATION',
-                'Perangkat terdeteksi memiliki akses root/jailbreak. Presensi ditolak.',
-                403
-            );
+        $locResult = $this->validateAttendanceLocation($input, $session);
+        if ($locResult instanceof ResponseInterface) {
+            return $locResult;
         }
+        [$lat, $lng, $accuracy, $geo] = $locResult;
 
-        $isMockLoc  = filter_var($locPayload['is_mock_location'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        if ($isMockLoc) {
-            return $this->v1Error(
-                'MOCK_LOCATION_DETECTED',
-                'Lokasi tiruan (Fake GPS) terdeteksi. Presensi ditolak.',
-                403
-            );
+        $bioResult = $this->validateBiometricVerification($input);
+        if ($bioResult instanceof ResponseInterface) {
+            return $bioResult;
         }
-
-        if (! isset($locPayload['latitude'], $locPayload['longitude']) || ! is_numeric($locPayload['latitude']) || ! is_numeric($locPayload['longitude'])) {
-            return $this->v1Error('GPS_REQUIRED', 'Koordinat GPS wajib dikirim.', 400);
-        }
-
-        $lat      = (float) $locPayload['latitude'];
-        $lng      = (float) $locPayload['longitude'];
-        $accuracy = isset($locPayload['accuracy']) && is_numeric($locPayload['accuracy']) ? (float) $locPayload['accuracy'] : 0.0;
-
-        if ($accuracy > 50.0) {
-            return $this->v1Error(
-                'POOR_GPS_ACCURACY',
-                sprintf('Akurasi GPS terlalu rendah (%.0f m). Harap tunggu hingga akurasi <= 50 m.', $accuracy),
-                400
-            );
-        }
-
-        $location = (new LocationModel())->find((int) $session['location_id']);
-        if (! $location) {
-            return $this->v1Error('LOCATION_NOT_FOUND', 'Lokasi sesi tidak ditemukan.', 500);
-        }
-
-        $geo = GeofenceService::isWithinRadius(
-            $lat,
-            $lng,
-            (float) $location['latitude'],
-            (float) $location['longitude'],
-            (int) $location['radius_meters']
-        );
-
-        if (! $geo['inside']) {
-            return $this->v1Error(
-                'OUTSIDE_CAMPUS_RADIUS',
-                sprintf('Kamu berada di luar radius %s (jarak %.0f m, maks %.0f m).', $location['room_name'], $geo['distance_meters'], (float) $location['radius_meters']),
-                403
-            );
-        }
-
-        $livenessPassed  = filter_var($input['liveness_passed'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $rawActions      = is_array($input['liveness_actions'] ?? null) ? $input['liveness_actions'] : [];
-        $validActions    = [];
-        foreach ($rawActions as $action) {
-            if (! is_string($action)) {
-                continue;
-            }
-            $upper = strtoupper(trim($action));
-            if (in_array($upper, self::VALID_LIVENESS_POOL, true)) {
-                $validActions[$upper] = true;
-            }
-        }
-        if (! $livenessPassed || count($validActions) < 2) {
-            return $this->v1Error(
-                'LIVENESS_REQUIRED',
-                'Tantangan liveness (minimal 2 aksi valid) belum selesai dilakukan.',
-                400
-            );
-        }
-
-        $rawSim        = isset($input['similarity_score']) && is_numeric($input['similarity_score']) ? (float) $input['similarity_score'] : 0.0;
-        $normSim       = V1Serializer::normalizeSimilarityScore($rawSim);
-        $minSimCfg     = (float) env('attendance.minFaceSimilarity', 75);
-        $minNormalized = $minSimCfg > 1.0 ? ($minSimCfg / 100.0) : $minSimCfg;
-
-        if ($normSim < $minNormalized) {
-            return $this->v1Error(
-                'FACE_MISMATCH',
-                'Wajah tidak cocok dengan data biometrik akun Anda.',
-                403
-            );
-        }
+        $normSim = $bioResult;
 
         // Strict 4-status rule: status is 'hadir'; server time computes 'is_late' metadata.
         $isLate         = $nowDb > $session['on_time_deadline_at'] ? 1 : 0;
@@ -422,41 +398,59 @@ class StudentV1Controller extends V1BaseController
         $summaries = [];
         if ($courseIds !== []) {
             $courses = (new CourseModel())->whereIn('id', $courseIds)->orderBy('id', 'ASC')->findAll();
-            $sessionModel = new AttendanceSessionModel();
+
+            $meetingCountsByCourse = [];
+            $meetingCountRows      = $db->table('attendance_sessions')
+                ->select('course_id, COUNT(*) AS cnt')
+                ->whereIn('course_id', $courseIds)
+                ->groupBy('course_id')
+                ->get()
+                ->getResultArray();
+            foreach ($meetingCountRows as $mc) {
+                $meetingCountsByCourse[(int) $mc['course_id']] = (int) $mc['cnt'];
+            }
+
+            $statusCountsByCourse = [];
+            foreach ($rows as $r) {
+                $cid = (int) $r['course_id'];
+                if (! isset($statusCountsByCourse[$cid])) {
+                    $statusCountsByCourse[$cid] = [
+                        'hadir'     => 0,
+                        'terlambat' => 0,
+                        'sakit'     => 0,
+                        'izin'      => 0,
+                        'alpa'      => 0,
+                    ];
+                }
+                $isLate = (int) ($r['is_late'] ?? 0) === 1;
+                match ($r['status']) {
+                    AttendanceStatus::HADIR            => $isLate ? $statusCountsByCourse[$cid]['terlambat']++ : $statusCountsByCourse[$cid]['hadir']++,
+                    AttendanceStatus::SAKIT            => $statusCountsByCourse[$cid]['sakit']++,
+                    AttendanceStatus::IZIN             => $statusCountsByCourse[$cid]['izin']++,
+                    AttendanceStatus::TANPA_KETERANGAN => $statusCountsByCourse[$cid]['alpa']++,
+                    default                            => null,
+                };
+            }
 
             foreach ($courses as $course) {
-                $cid           = (int) $course['id'];
-                $totalMeetings = $sessionModel->where('course_id', $cid)->countAllResults();
-
-                $hadir     = 0;
-                $terlambat = 0;
-                $sakit     = 0;
-                $izin      = 0;
-                $alpa      = 0;
-
-                foreach ($rows as $r) {
-                    if ((int) $r['course_id'] !== $cid) {
-                        continue;
-                    }
-                    $isLate = (int) ($r['is_late'] ?? 0) === 1;
-                    match ($r['status']) {
-                        AttendanceStatus::HADIR            => $isLate ? $terlambat++ : $hadir++,
-                        AttendanceStatus::SAKIT            => $sakit++,
-                        AttendanceStatus::IZIN             => $izin++,
-                        AttendanceStatus::TANPA_KETERANGAN => $alpa++,
-                        default                            => null,
-                    };
-                }
+                $cid    = (int) $course['id'];
+                $counts = $statusCountsByCourse[$cid] ?? [
+                    'hadir'     => 0,
+                    'terlambat' => 0,
+                    'sakit'     => 0,
+                    'izin'      => 0,
+                    'alpa'      => 0,
+                ];
 
                 $summaries[] = [
                     'course_code'     => (string) $course['code'],
                     'course_name'     => (string) $course['name'],
-                    'total_meetings'  => $totalMeetings,
-                    'hadir_count'     => $hadir,
-                    'terlambat_count' => $terlambat,
-                    'sakit_count'     => $sakit,
-                    'izin_count'      => $izin,
-                    'alpa_count'      => $alpa,
+                    'total_meetings'  => $meetingCountsByCourse[$cid] ?? 0,
+                    'hadir_count'     => $counts['hadir'],
+                    'terlambat_count' => $counts['terlambat'],
+                    'sakit_count'     => $counts['sakit'],
+                    'izin_count'      => $counts['izin'],
+                    'alpa_count'      => $counts['alpa'],
                 ];
             }
         }
@@ -587,17 +581,10 @@ class StudentV1Controller extends V1BaseController
             ]);
         }
 
-        $row = db_connect()->table('leave_requests lr')
-            ->select('lr.*, stu.full_name AS student_name, stu.identity_number AS student_nim, rev.full_name AS reviewed_by_name, c.code AS course_code, c.name AS course_name')
-            ->join('users stu', 'stu.id = lr.student_id')
-            ->join('users rev', 'rev.id = lr.reviewed_by', 'left')
-            ->join('courses c', 'c.id = lr.course_id')
-            ->where('lr.id', $leaveId)
-            ->get()
-            ->getRowArray();
+        $row = $this->findLeaveRequestRow($leaveId);
 
         return $this->v1Ok([
-            'leave_request' => V1Serializer::leaveRequest($row),
+            'leave_request' => V1Serializer::leaveRequest($row ?? []),
         ], 201);
     }
 
@@ -635,5 +622,113 @@ class StudentV1Controller extends V1BaseController
             'id'      => (string) $notificationId,
             'is_read' => true,
         ]);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $session
+     * @return array{0: float, 1: float, 2: float, 3: array<string, mixed>}|ResponseInterface
+     */
+    private function validateAttendanceLocation(array $input, array $session): array|ResponseInterface
+    {
+        $locPayload = is_array($input['location'] ?? null) ? $input['location'] : $input;
+        $isRooted   = filter_var($input['is_rooted'] ?? $locPayload['is_rooted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($isRooted) {
+            return $this->v1Error(
+                'DEVICE_SECURITY_VIOLATION',
+                'Perangkat terdeteksi memiliki akses root/jailbreak. Presensi ditolak.',
+                403
+            );
+        }
+
+        $isMockLoc = filter_var($locPayload['is_mock_location'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($isMockLoc) {
+            return $this->v1Error(
+                'MOCK_LOCATION_DETECTED',
+                'Lokasi tiruan (Fake GPS) terdeteksi. Presensi ditolak.',
+                403
+            );
+        }
+
+        if (! isset($locPayload['latitude'], $locPayload['longitude']) || ! is_numeric($locPayload['latitude']) || ! is_numeric($locPayload['longitude'])) {
+            return $this->v1Error('GPS_REQUIRED', 'Koordinat GPS wajib dikirim.', 400);
+        }
+
+        $lat      = (float) $locPayload['latitude'];
+        $lng      = (float) $locPayload['longitude'];
+        $accuracy = isset($locPayload['accuracy']) && is_numeric($locPayload['accuracy']) ? (float) $locPayload['accuracy'] : 0.0;
+
+        if ($accuracy > 50.0) {
+            return $this->v1Error(
+                'POOR_GPS_ACCURACY',
+                sprintf('Akurasi GPS terlalu rendah (%.0f m). Harap tunggu hingga akurasi <= 50 m.', $accuracy),
+                400
+            );
+        }
+
+        $location = (new LocationModel())->find((int) $session['location_id']);
+        if (! $location) {
+            return $this->v1Error('LOCATION_NOT_FOUND', 'Lokasi sesi tidak ditemukan.', 500);
+        }
+
+        $geo = GeofenceService::isWithinRadius(
+            $lat,
+            $lng,
+            (float) $location['latitude'],
+            (float) $location['longitude'],
+            (int) $location['radius_meters']
+        );
+
+        if (! $geo['inside']) {
+            return $this->v1Error(
+                'OUTSIDE_CAMPUS_RADIUS',
+                sprintf('Kamu berada di luar radius %s (jarak %.0f m, maks %.0f m).', $location['room_name'], $geo['distance_meters'], (float) $location['radius_meters']),
+                403
+            );
+        }
+
+        return [$lat, $lng, $accuracy, $geo];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function validateBiometricVerification(array $input): float|ResponseInterface
+    {
+        $livenessPassed = filter_var($input['liveness_passed'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $rawActions     = is_array($input['liveness_actions'] ?? null) ? $input['liveness_actions'] : [];
+        $validActions   = [];
+        foreach ($rawActions as $action) {
+            if (! is_string($action)) {
+                continue;
+            }
+            $upper = strtoupper(trim($action));
+            if (in_array($upper, self::VALID_LIVENESS_POOL, true)) {
+                $validActions[$upper] = true;
+            }
+        }
+
+        if (! $livenessPassed || count($validActions) < 2) {
+            return $this->v1Error(
+                'LIVENESS_REQUIRED',
+                'Tantangan liveness (minimal 2 aksi valid) belum selesai dilakukan.',
+                400
+            );
+        }
+
+        $rawSim        = isset($input['similarity_score']) && is_numeric($input['similarity_score']) ? (float) $input['similarity_score'] : 0.0;
+        $normSim       = V1Serializer::normalizeSimilarityScore($rawSim);
+        $minSimCfg     = (float) env('attendance.minFaceSimilarity', 75);
+        $minNormalized = $minSimCfg > 1.0 ? ($minSimCfg / 100.0) : $minSimCfg;
+
+        if ($normSim < $minNormalized) {
+            return $this->v1Error(
+                'FACE_MISMATCH',
+                'Wajah tidak cocok dengan data biometrik akun Anda.',
+                403
+            );
+        }
+
+        return $normSim;
     }
 }

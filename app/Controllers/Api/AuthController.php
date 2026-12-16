@@ -222,10 +222,22 @@ class AuthController extends ApiBaseController
             return $this->failResponse('Kata sandi lama salah.', 400, 'INVALID_CURRENT_PASSWORD');
         }
 
-        (new UserModel())->update((int) $user['id'], [
+        $nowDb  = ServerTime::toDb();
+        $userId = (int) $user['id'];
+
+        (new UserModel())->update($userId, [
             'password_hash' => password_hash($newPass, PASSWORD_BCRYPT),
-            'updated_at'    => ServerTime::toDb(),
+            'updated_at'    => $nowDb,
         ]);
+
+        $currentJti   = AuthContext::jti();
+        $tokenBuilder = (new PersonalAccessTokenModel())
+            ->where('user_id', $userId)
+            ->where('revoked_at', null);
+        if ($currentJti !== null) {
+            $tokenBuilder->where('token_jti !=', $currentJti);
+        }
+        $tokenBuilder->set(['revoked_at' => $nowDb])->update();
 
         return $this->ok(null, 'Kata sandi berhasil diperbarui');
     }

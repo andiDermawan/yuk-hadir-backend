@@ -2,8 +2,7 @@
 
 namespace App\Controllers\Api\V1;
 
-use App\Controllers\BaseController;
-use App\Libraries\AuthContext;
+use App\Controllers\Api\ApiBaseController;
 use App\Libraries\ServerTime;
 use App\Libraries\V1Serializer;
 use App\Models\LocationModel;
@@ -11,7 +10,7 @@ use CodeIgniter\HTTP\ResponseInterface;
 use Config\Services;
 use Throwable;
 
-abstract class V1BaseController extends BaseController
+abstract class V1BaseController extends ApiBaseController
 {
     /**
      * @param array<string, mixed> $payload
@@ -33,44 +32,18 @@ abstract class V1BaseController extends BaseController
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    protected function getInput(): array
+    protected function findLeaveRequestRow(int $leaveId): ?array
     {
-        $json = [];
-        $raw  = $this->request->getBody();
-
-        if (is_string($raw) && trim($raw) !== '') {
-            $decoded = json_decode($raw, true);
-            if (is_array($decoded)) {
-                $json = $decoded;
-            }
-        }
-
-        $post = $this->request->getPost();
-        if (! is_array($post)) {
-            $post = [];
-        }
-
-        return array_merge($post, $json);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    protected function currentUser(): array
-    {
-        return AuthContext::user() ?? [];
-    }
-
-    protected function currentUserId(): int
-    {
-        return AuthContext::userId() ?? 0;
-    }
-
-    protected function currentDeviceId(): ?string
-    {
-        return AuthContext::deviceId();
+        return db_connect()->table('leave_requests lr')
+            ->select('lr.*, stu.full_name AS student_name, stu.identity_number AS student_nim, rev.full_name AS reviewed_by_name, c.code AS course_code, c.name AS course_name')
+            ->join('users stu', 'stu.id = lr.student_id')
+            ->join('users rev', 'rev.id = lr.reviewed_by', 'left')
+            ->join('courses c', 'c.id = lr.course_id')
+            ->where('lr.id', $leaveId)
+            ->get()
+            ->getRowArray() ?: null;
     }
 
     /**

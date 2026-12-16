@@ -159,7 +159,8 @@ class V1Serializer
             : 'Fleksibel';
 
         $semester = 5;
-        if (preg_match('/(\d+)/', (string) ($course['semester_label'] ?? ''), $m)) {
+        $semLabel = (string) ($course['semester_label'] ?? '');
+        if (preg_match('/(?:semester\s*)?(?<![\/\d])([1-9]|1[0-4])(?![\/\d])/i', $semLabel, $m)) {
             $semester = (int) $m[1];
         }
 

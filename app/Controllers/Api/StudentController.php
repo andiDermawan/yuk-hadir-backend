@@ -43,6 +43,16 @@ class StudentController extends ApiBaseController
         $scheduleModel   = new CourseScheduleModel();
 
         if ($courseIds !== []) {
+            $coursesById = [];
+            foreach ($courseModel->whereIn('id', $courseIds)->findAll() as $c) {
+                $coursesById[(int) $c['id']] = $c;
+            }
+
+            $locationsById = [];
+            foreach ($locationModel->findAll() as $loc) {
+                $locationsById[(int) $loc['id']] = $loc;
+            }
+
             $openSessions = $sessionModel
                 ->whereIn('course_id', $courseIds)
                 ->where('status', 'open')
@@ -50,13 +60,18 @@ class StudentController extends ApiBaseController
                 ->orderBy('opened_at', 'DESC')
                 ->findAll();
 
+            $recordsBySession = [];
+            if ($openSessions !== []) {
+                $openSessionIds = array_map(static fn (array $s): int => (int) $s['id'], $openSessions);
+                foreach ($recordModel->whereIn('session_id', $openSessionIds)->where('student_id', $studentId)->findAll() as $rec) {
+                    $recordsBySession[(int) $rec['session_id']] = $rec;
+                }
+            }
+
             foreach ($openSessions as $session) {
-                $course   = $courseModel->find((int) $session['course_id']);
-                $location = $locationModel->find((int) $session['location_id']);
-                $record   = $recordModel
-                    ->where('session_id', (int) $session['id'])
-                    ->where('student_id', $studentId)
-                    ->first();
+                $course   = $coursesById[(int) $session['course_id']] ?? null;
+                $location = $locationsById[(int) $session['location_id']] ?? null;
+                $record   = $recordsBySession[(int) $session['id']] ?? null;
 
                 $expiresTime = ServerTime::parseDb($session['expires_at']);
                 $remSeconds  = max(0, $expiresTime->getTimestamp() - $now->getTimestamp());
@@ -85,8 +100,8 @@ class StudentController extends ApiBaseController
 
             $currentTimeStr = $now->format('H:i:s');
             foreach ($schedules as $sch) {
-                $course   = $courseModel->find((int) $sch['course_id']);
-                $location = $locationModel->find((int) $sch['location_id']);
+                $course   = $coursesById[(int) $sch['course_id']] ?? null;
+                $location = $locationsById[(int) $sch['location_id']] ?? null;
 
                 $upcomingToday[] = [
                     'schedule_id' => (int) $sch['id'],
@@ -102,7 +117,7 @@ class StudentController extends ApiBaseController
             }
         }
 
-        // Strict 4-status stats
+        // Strict 4-status stats via SQL aggregation
         $stats = [
             AttendanceStatus::HADIR            => 0,
             AttendanceStatus::IZIN             => 0,
@@ -110,10 +125,15 @@ class StudentController extends ApiBaseController
             AttendanceStatus::TANPA_KETERANGAN => 0,
         ];
 
-        $allRecords = $recordModel->where('student_id', $studentId)->findAll();
-        foreach ($allRecords as $rec) {
-            if (isset($stats[$rec['status']])) {
-                $stats[$rec['status']]++;
+        $statRows = db_connect()->table('attendance_records')
+            ->select('status, COUNT(*) AS cnt')
+            ->where('student_id', $studentId)
+            ->groupBy('status')
+            ->get()
+            ->getResultArray();
+        foreach ($statRows as $sr) {
+            if (isset($stats[$sr['status']])) {
+                $stats[$sr['status']] = (int) $sr['cnt'];
             }
         }
 
@@ -181,20 +201,38 @@ class StudentController extends ApiBaseController
                 ->orderBy('start_time', 'ASC')
                 ->findAll();
 
-            $courseModel   = new CourseModel();
-            $locationModel = new LocationModel();
-            $sessionModel  = new AttendanceSessionModel();
-            $currentTime   = $now->format('H:i:s');
-            $isToday       = $targetDate === ServerTime::todayDate($now);
+            $coursesById = [];
+            foreach ((new CourseModel())->whereIn('id', $courseIds)->findAll() as $c) {
+                $coursesById[(int) $c['id']] = $c;
+            }
+
+            $locationsById = [];
+            foreach ((new LocationModel())->findAll() as $loc) {
+                $locationsById[(int) $loc['id']] = $loc;
+            }
+
+            $openSessionsByCourse = [];
+            $openSessions         = (new AttendanceSessionModel())
+                ->whereIn('course_id', $courseIds)
+                ->where('status', 'open')
+                ->where('expires_at >=', $nowDb)
+                ->orderBy('id', 'ASC')
+                ->findAll();
+            foreach ($openSessions as $sess) {
+                $cid = (int) $sess['course_id'];
+                if (! isset($openSessionsByCourse[$cid])) {
+                    $openSessionsByCourse[$cid] = $sess;
+                }
+            }
+
+            $currentTime = $now->format('H:i:s');
+            $isToday     = $targetDate === ServerTime::todayDate($now);
 
             foreach ($schedules as $sch) {
-                $course   = $courseModel->find((int) $sch['course_id']);
-                $location = $locationModel->find((int) $sch['location_id']);
-                $openSess = $sessionModel
-                    ->where('course_id', (int) $sch['course_id'])
-                    ->where('status', 'open')
-                    ->where('expires_at >=', $nowDb)
-                    ->first();
+                $cid      = (int) $sch['course_id'];
+                $course   = $coursesById[$cid] ?? null;
+                $location = $locationsById[(int) $sch['location_id']] ?? null;
+                $openSess = $openSessionsByCourse[$cid] ?? null;
 
                 $scheduleStatus = 'akan_datang';
                 if ($openSess !== null) {
@@ -206,19 +244,19 @@ class StudentController extends ApiBaseController
                 }
 
                 $items[] = [
-                    'schedule_id'   => (int) $sch['id'],
-                    'course_id'     => (int) $sch['course_id'],
-                    'course_code'   => $course['code'] ?? '',
-                    'course_name'   => $course['name'] ?? '',
-                    'class_name'    => $course['class_name'] ?? '',
-                    'sks'           => (int) ($course['sks'] ?? 0),
-                    'day_of_week'   => (int) $sch['day_of_week'],
-                    'day_name'      => ServerTime::indonesianDayName((int) $sch['day_of_week']),
-                    'start_time'    => substr($sch['start_time'], 0, 5),
-                    'end_time'      => substr($sch['end_time'], 0, 5),
-                    'status'        => $scheduleStatus,
+                    'schedule_id'     => (int) $sch['id'],
+                    'course_id'       => $cid,
+                    'course_code'     => $course['code'] ?? '',
+                    'course_name'     => $course['name'] ?? '',
+                    'class_name'      => $course['class_name'] ?? '',
+                    'sks'             => (int) ($course['sks'] ?? 0),
+                    'day_of_week'     => (int) $sch['day_of_week'],
+                    'day_name'        => ServerTime::indonesianDayName((int) $sch['day_of_week']),
+                    'start_time'      => substr($sch['start_time'], 0, 5),
+                    'end_time'        => substr($sch['end_time'], 0, 5),
+                    'status'          => $scheduleStatus,
                     'open_session_id' => $openSess ? (int) $openSess['id'] : null,
-                    'location'      => $location ? $this->formatLocation($location) : null,
+                    'location'        => $location ? $this->formatLocation($location) : null,
                 ];
             }
         }

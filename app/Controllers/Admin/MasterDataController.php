@@ -18,14 +18,27 @@ class MasterDataController extends AdminBaseController
         $locations = (new LocationModel())->orderBy('id', 'ASC')->findAll();
 
         $courses = $db->table('courses c')
-            ->select('c.*, u.full_name AS lecturer_name, l.building_name, l.room_name, COUNT(ce.id) AS enrolled_count')
+            ->select('c.*, u.full_name AS lecturer_name, l.building_name, l.room_name')
             ->join('users u', 'u.id = c.lecturer_id')
             ->join('locations l', 'l.id = c.default_location_id', 'left')
-            ->join('course_enrollments ce', 'ce.course_id = c.id', 'left')
-            ->groupBy('c.id')
             ->orderBy('c.id', 'ASC')
             ->get()
             ->getResultArray();
+
+        $enrollCountRows = $db->table('course_enrollments')
+            ->select('course_id, COUNT(*) AS cnt')
+            ->groupBy('course_id')
+            ->get()
+            ->getResultArray();
+
+        $enrollCountsByCourse = [];
+        foreach ($enrollCountRows as $row) {
+            $enrollCountsByCourse[(int) $row['course_id']] = (int) $row['cnt'];
+        }
+        foreach ($courses as &$courseRow) {
+            $courseRow['enrolled_count'] = $enrollCountsByCourse[(int) $courseRow['id']] ?? 0;
+        }
+        unset($courseRow);
 
         $schedules = $db->table('course_schedules cs')
             ->select('cs.*, c.code AS course_code, c.name AS course_name, c.class_name, l.building_name, l.room_name')

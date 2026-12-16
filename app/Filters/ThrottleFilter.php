@@ -26,7 +26,16 @@ class ThrottleFilter implements FilterInterface
         $throttler = Services::throttler();
         if ($throttler->check($cacheKey, $capacity, $seconds) === false) {
             $retryAfter = max(1, $throttler->getTokenTime());
-            $now        = ServerTime::now();
+            $path       = ltrim((string) (method_exists($request, 'getUri') ? $request->getUri()->getPath() : ''), '/');
+            $accept     = method_exists($request, 'getHeaderLine') ? $request->getHeaderLine('Accept') : '';
+
+            if (str_starts_with($path, 'admin/') && ! str_contains(strtolower($accept), 'application/json')) {
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', sprintf('Terlalu banyak percobaan. Coba lagi dalam %d detik.', $retryAfter));
+            }
+
+            $now = ServerTime::now();
 
             return Services::response()
                 ->setStatusCode(429)

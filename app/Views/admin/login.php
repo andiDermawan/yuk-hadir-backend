@@ -46,7 +46,9 @@
             enterkeyhint="next"
             required
           >
-          <span class="hint">Contoh akun demo: <span class="mono">ADMIN01</span></span>
+          <?php if (ENVIRONMENT !== 'production'): ?>
+            <span class="hint">Contoh akun demo: <span class="mono">ADMIN01</span></span>
+          <?php endif; ?>
         </div>
 
         <div class="field">

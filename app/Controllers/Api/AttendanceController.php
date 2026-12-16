@@ -335,28 +335,51 @@ class AttendanceController extends ApiBaseController
         // Compute is_late based purely on server time, while status stays strictly 'hadir'.
         $isLate         = $nowDb > $session['on_time_deadline_at'] ? 1 : 0;
         $attendanceCode = AttendanceCodeGenerator::generate($now);
+        $db             = db_connect();
+        $recordId       = 0;
 
-        $recordId = $recordModel->insert([
-            'attendance_code'       => $attendanceCode,
-            'session_id'            => $sessionId,
-            'student_id'            => $studentId,
-            'status'                => AttendanceStatus::HADIR,
-            'is_late'               => $isLate,
-            'recorded_at'           => $nowDb,
-            'latitude'              => $lat,
-            'longitude'             => $lng,
-            'distance_meters'       => $geo['distance_meters'],
-            'gps_accuracy_meters'   => $accuracy,
-            'face_similarity_score' => $normSimilarity,
-            'liveness_passed'       => 1,
-            'verification_method'   => 'FACE_BIOMETRIC',
-            'is_manual'             => 0,
-            'note'                  => null,
-            'created_at'            => $nowDb,
-            'updated_at'            => $nowDb,
-        ]);
+        $db->transBegin();
+        try {
+            $db->table('attendance_challenges')
+                ->where('id', (int) $challenge['id'])
+                ->where('used_at', null)
+                ->update(['used_at' => $nowDb]);
 
-        $challengeModel->update((int) $challenge['id'], ['used_at' => $nowDb]);
+            if ($db->affectedRows() === 0) {
+                $db->transRollback();
+
+                return $this->failResponse('Token challenge sudah digunakan.', 409, 'CHALLENGE_ALREADY_USED');
+            }
+
+            $recordId = (int) $recordModel->insert([
+                'attendance_code'       => $attendanceCode,
+                'session_id'            => $sessionId,
+                'student_id'            => $studentId,
+                'status'                => AttendanceStatus::HADIR,
+                'is_late'               => $isLate,
+                'recorded_at'           => $nowDb,
+                'latitude'              => $lat,
+                'longitude'             => $lng,
+                'distance_meters'       => $geo['distance_meters'],
+                'gps_accuracy_meters'   => $accuracy,
+                'face_similarity_score' => $normSimilarity,
+                'liveness_passed'       => 1,
+                'verification_method'   => 'FACE_BIOMETRIC',
+                'is_manual'             => 0,
+                'note'                  => null,
+                'created_at'            => $nowDb,
+                'updated_at'            => $nowDb,
+            ]);
+
+            $db->transCommit();
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            $msg = strtolower($e->getMessage());
+            if (str_contains($msg, 'duplicate') || str_contains($msg, 'unique')) {
+                return $this->failResponse('Anda sudah tercatat pada sesi ini.', 409, 'ALREADY_ATTENDED');
+            }
+            throw $e;
+        }
 
         $course = (new CourseModel())->find((int) $session['course_id']);
         (new NotificationModel())->insert([

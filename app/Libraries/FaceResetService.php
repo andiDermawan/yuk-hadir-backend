@@ -91,9 +91,9 @@ class FaceResetService
             ->where('is_active', 1)
             ->findAll();
 
-        $notifModel = new NotificationModel();
+        $notifRows = [];
         foreach ($admins as $admin) {
-            $notifModel->insert([
+            $notifRows[] = [
                 'user_id'      => (int) $admin['id'],
                 'type'         => 'face_reregister_requested',
                 'title'        => 'Permintaan reset wajah baru',
@@ -106,7 +106,11 @@ class FaceResetService
                 'reference_id' => $studentId,
                 'is_read'      => 0,
                 'created_at'   => $nowDb,
-            ]);
+            ];
+        }
+
+        if ($notifRows !== []) {
+            (new NotificationModel())->insertBatch($notifRows);
         }
     }
 
