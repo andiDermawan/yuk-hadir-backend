@@ -5,8 +5,6 @@ namespace App\Controllers\Admin;
 use App\Libraries\ServerTime;
 use App\Models\FaceProfileModel;
 use App\Models\NotificationModel;
-use App\Models\PersonalAccessTokenModel;
-use App\Models\UserDeviceModel;
 use App\Models\UserModel;
 use CodeIgniter\HTTP\RedirectResponse;
 
@@ -35,6 +33,7 @@ class UserManagementController extends AdminBaseController
                 ->like('u.identity_number', $search)
                 ->orLike('u.full_name', $search)
                 ->orLike('u.email', $search)
+                ->orLike('ud.device_id', $search)
                 ->groupEnd();
         }
 
@@ -110,24 +109,29 @@ class UserManagementController extends AdminBaseController
         $nowDb = ServerTime::toDb();
         $db    = db_connect();
 
+        $activeDevices = $db->table('user_devices')
+            ->select('id, device_id')
+            ->where('user_id', $userId)
+            ->where('is_active', 1)
+            ->get()
+            ->getResultArray();
+
         $db->transBegin();
         try {
-            (new UserDeviceModel())
+            $db->table('user_devices')
                 ->where('user_id', $userId)
                 ->where('is_active', 1)
-                ->set([
+                ->update([
                     'is_active'  => 0,
                     'revoked_at' => $nowDb,
                     'revoked_by' => $this->adminId(),
                     'updated_at' => $nowDb,
-                ])
-                ->update();
+                ]);
 
-            (new PersonalAccessTokenModel())
+            $db->table('personal_access_tokens')
                 ->where('user_id', $userId)
-                ->where('revoked_at', null)
-                ->set(['revoked_at' => $nowDb])
-                ->update();
+                ->where('revoked_at IS NULL', null, false)
+                ->update(['revoked_at' => $nowDb]);
 
             (new NotificationModel())->insert([
                 'user_id'      => $userId,
@@ -145,7 +149,16 @@ class UserManagementController extends AdminBaseController
             throw $e;
         }
 
-        return redirect()->back()->with('success', 'Device binding untuk ' . $user['full_name'] . ' berhasil direset.');
+        $releasedIds = array_values(array_unique(array_filter(array_map(
+            static fn (array $d): string => (string) ($d['device_id'] ?? ''),
+            $activeDevices
+        ))));
+        $suffix = $releasedIds !== [] ? ' (' . implode(', ', $releasedIds) . ')' : '';
+
+        return redirect()->back()->with(
+            'success',
+            'Device binding' . $suffix . ' untuk ' . $user['full_name'] . ' berhasil direset. Jika saat login masih muncul "Perangkat tidak cocok", pastikan HP tersebut tidak sedang terikat pada akun mahasiswa lain di daftar ini.'
+        );
     }
 
     public function resetPassword(int $userId): RedirectResponse
@@ -170,11 +183,10 @@ class UserManagementController extends AdminBaseController
                 'updated_at'    => $nowDb,
             ]);
 
-            (new PersonalAccessTokenModel())
+            $db->table('personal_access_tokens')
                 ->where('user_id', $userId)
-                ->where('revoked_at', null)
-                ->set(['revoked_at' => $nowDb])
-                ->update();
+                ->where('revoked_at IS NULL', null, false)
+                ->update(['revoked_at' => $nowDb]);
 
             $db->transCommit();
         } catch (\Throwable $e) {

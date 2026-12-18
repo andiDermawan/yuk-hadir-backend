@@ -10,8 +10,6 @@ use App\Models\CourseScheduleModel;
 use App\Models\FaceProfileModel;
 use App\Models\LocationModel;
 use App\Models\NotificationModel;
-use App\Models\PersonalAccessTokenModel;
-use App\Models\UserDeviceModel;
 use App\Models\UserModel;
 use CodeIgniter\HTTP\ResponseInterface;
 use DomainException;
@@ -33,22 +31,20 @@ class AdminController extends ApiBaseController
 
         $db->transBegin();
         try {
-            (new UserDeviceModel())
+            $db->table('user_devices')
                 ->where('user_id', $userId)
                 ->where('is_active', 1)
-                ->set([
+                ->update([
                     'is_active'  => 0,
                     'revoked_at' => $nowDb,
                     'revoked_by' => $this->currentUserId(),
                     'updated_at' => $nowDb,
-                ])
-                ->update();
+                ]);
 
-            (new PersonalAccessTokenModel())
+            $db->table('personal_access_tokens')
                 ->where('user_id', $userId)
-                ->where('revoked_at', null)
-                ->set(['revoked_at' => $nowDb])
-                ->update();
+                ->where('revoked_at IS NULL', null, false)
+                ->update(['revoked_at' => $nowDb]);
 
             (new NotificationModel())->insert([
                 'user_id'      => $userId,
@@ -92,11 +88,10 @@ class AdminController extends ApiBaseController
                 'updated_at'    => $nowDb,
             ]);
 
-            (new PersonalAccessTokenModel())
+            $db->table('personal_access_tokens')
                 ->where('user_id', $userId)
-                ->where('revoked_at', null)
-                ->set(['revoked_at' => $nowDb])
-                ->update();
+                ->where('revoked_at IS NULL', null, false)
+                ->update(['revoked_at' => $nowDb]);
 
             $db->transCommit();
         } catch (\Throwable $e) {

@@ -23,13 +23,13 @@
           </select>
         </div>
         <div class="field">
-          <label for="user-search">Cari NIM / NIDN / Nama</label>
+          <label for="user-search">Cari NIM / NIDN / Nama / ID Perangkat</label>
           <input
             type="search"
             id="user-search"
             name="q"
             value="<?= esc($search) ?>"
-            placeholder="Ketik NIM, NIDN, atau nama"
+            placeholder="Ketik NIM, NIDN, nama, atau ID perangkat"
             autocorrect="off"
             autocapitalize="none"
             spellcheck="false"
