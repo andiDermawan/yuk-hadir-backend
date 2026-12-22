@@ -1,96 +1,128 @@
-# Dokumentasi REST API — YUKHADIR! / Hadira Backend (CodeIgniter 4 + MySQL)
+# Dokumentasi REST API — YUKHADIR! Backend (Berbasis Swagger / OpenAPI 3.0.3)
 
-Dokumentasi teknis resmi backend CodeIgniter 4.7 yang **telah disinkronkan penuh** dengan klien Flutter (`RemoteApiService` & `ApiJsonMapper` di `yuk-hadir-frontend`).
+Referensi teknis resmi **YUKHADIR! Backend REST API** yang disusun langsung dari spesifikasi Swagger / OpenAPI 3.0.3 di [docs/openapi.yaml](./docs/openapi.yaml) (**74 endpoint** dalam **14 tag**), disinkronkan 100% dengan `app/Config/Routes.php` dan seluruh controller di `app/Controllers/Api/`.
 
-> File & endpoint dokumentasi di repositori:
-> - **Swagger UI Interaktif**: `GET /docs` atau `GET /swagger` (misal `http://localhost:8080/docs`)
-> - **Spesifikasi OpenAPI 3.0.3**: `docs/openapi.yaml` (tersedia langsung di `GET /docs/openapi.yaml`)
-> - **Postman Collection v2.1**: `docs/yuk-hadir.postman_collection.json`
-
----
-
-## 1. Cara Menjalankan Frontend Flutter ke Backend Lokal
-
-Di `yuk-hadir-frontend/lib/app/app_config.dart`, Flutter memakai `USE_MOCK_API` dan `API_BASE_URL`:
-```bash
-# Emulator Android -> 10.0.2.2 mengarah ke localhost host machine
-flutter run --dart-define=USE_MOCK_API=false --dart-define=API_BASE_URL=http://10.0.2.2:8080/api/v1
-
-# Perangkat fisik via USB / WiFi (ganti IP sesuai IP laptop)
-flutter run --dart-define=USE_MOCK_API=false --dart-define=API_BASE_URL=http://192.168.1.10:8080/api/v1
-```
+> **Sumber & Akses Dokumentasi:**
+> - **Swagger UI Interaktif:** `GET /docs` atau `GET /swagger` (lokal: `http://localhost:8080/docs`)
+> - **Spesifikasi OpenAPI 3.0.3 (YAML):** [docs/openapi.yaml](./docs/openapi.yaml) (endpoint: `GET /docs/openapi.yaml`)
+> - **Postman Collection v2.1:** [docs/yuk-hadir.postman_collection.json](./docs/yuk-hadir.postman_collection.json)
+> - **Kembali ke README Backend:** [README.md](./README.md)
 
 ---
 
-## 2. Konvensi Utama
+## 1. Cara Menggunakan Swagger UI
 
-| Item | Nilai |
-| :--- | :--- |
-| **Base URL `/api/v1` (Flutter)** | `http://localhost:8080/api/v1` |
-| **Base URL Extended/Admin** | `http://localhost:8080/api` |
-| **Timezone Server** | `Asia/Makassar` (`WITA`, `UTC+08:00`) — wajib waktu server |
-| **Format Timestamp `/api/v1`** | ISO-8601 (`2026-12-15T17:30:00+08:00`), field `server_time` di root JSON |
-| **Autentikasi** | `Authorization: Bearer <access_token>` + `X-Device-Id: <device_id>` |
-| **Status DB (4 status)** | `hadir`, `izin`, `sakit`, `tanpa_keterangan` (`ALPA` di `/api/v1` untuk kompatibilitas Flutter) |
-| **Skor Kemiripan Wajah** | Skala `0.0` – `1.0` (threshold minimum default `0.75` sesuai `AppConfig.faceSimilarityThreshold`) |
+1. Buka `/docs` di browser (mis. `http://localhost:8080/docs` atau `https://<service>.onrender.com/docs`).
+2. Pastikan dropdown **Servers** memilih `/` (*Current Server*).
+3. Panggil `POST /api/v1/auth/login` (atau `POST /api/auth/login` untuk akun `admin`) melalui **Try it out → Execute**, lalu salin nilai `access_token`.
+4. Klik tombol **Authorize** di kanan atas → masukkan nilai `access_token` saja (tanpa awalan `Bearer `) pada skema **`BearerAuth`** → klik **Authorize**.
+5. Untuk endpoint mahasiswa yang membutuhkan validasi perangkat, isi parameter header opsional **`X-Device-Id`** sesuai `device_id` saat login.
 
-### Format Error `/api/v1` (dibaca oleh `RemoteApiService._mapDioError`)
+---
+
+## 2. Arsitektur Namespace, Autentikasi & Format Respons
+
+### 2.1 Tiga Namespace API
+| Namespace | Prefix | Konsumen Utama | Format Respons |
+| :--- | :--- | :--- | :--- |
+| **API v1** | `/api/v1/*` | Aplikasi mobile Flutter (`RemoteApiService` & `V1Serializer`) | JSON *flat* + `server_time` (ISO-8601 WITA); error `{ code, message, server_time }` *(kecuali `/health`, `/server-time`, `/leaves/{id}/attachment`, & error filter)* |
+| **Admin API** | `/api/admin/*` | Integrasi Bagian Akademik (`role: admin`) | Envelope standar `ApiSuccessEnvelope` / `ApiErrorEnvelope` |
+| **Legacy / Extended API** | `/api/*` | Integrasi tambahan & kompatibilitas | Envelope standar `ApiSuccessEnvelope` / `ApiErrorEnvelope` |
+
+### 2.2 Autentikasi & Header
+- **`Authorization: Bearer <access_token>`** — wajib untuk seluruh endpoint selain `/health`, `/server-time`, dan `login`.
+- **`X-Device-Id: <device_id>`** — opsional di header; untuk role `student`, jika dikirim nilainya harus cocok dengan `device_id` aktif yang terikat pada akun.
+- **Timezone Server Wajib:** `Asia/Makassar` (`WITA`, `UTC+08:00`).
+- **Format Status:** DB menyimpan 4 status (`hadir`, `izin`, `sakit`, `tanpa_keterangan`); API `/api/v1/*` memetakan menjadi `HADIR`, `TERLAMBAT`, `IZIN`, `SAKIT`, `ALPA`, atau `BELUM_ABSEN`.
+- **Skor Kemiripan Wajah:** skala `0.0` – `1.0` (threshold minimum default `0.75`).
+
+### 2.3 Aturan Keamanan Inti
+1. **Waktu Server Wajib:** batas terlambat, penutupan sesi, dan *expiry challenge* selalu dihitung dari waktu server.
+2. **Device Binding 1:1 Mahasiswa:** mahasiswa wajib mengirim `device_id` saat login (maks. 128 karakter); 1 akun = 1 HP aktif dan 1 HP = 1 mahasiswa.
+3. **On-Device Face Recognition + Ephemeral Challenge:** pencocokan TFLite & deteksi *liveness* berjalan di perangkat, divalidasi dengan `challenge_token` sekali pakai (berlaku 60 detik) dan geofence Haversine (akurasi GPS ≤ 50 m).
+4. **Rate Limiting:** `login` dibatasi **10 req/menit/IP**; endpoint sensitif (`change-password`, `challenge`, `attend`, `leaves`) dibatasi **20–30 req/menit/IP**.
+
+---
+
+## 3. Format Error
+
+### 3.1 `V1ErrorResponse` (Error dari controller `/api/v1/*`)
 ```json
 {
   "code": "DEVICE_MISMATCH",
-  "message": "Akun ini sudah terikat pada perangkat lain.",
-  "server_time": "2026-12-15T17:30:00+08:00"
+  "message": "Akun ini sudah terikat pada perangkat lain. Hubungi admin untuk reset device binding.",
+  "server_time": "2026-12-22T08:30:00+08:00"
+}
+```
+
+### 3.2 `FilterErrorResponse` (Error dari middleware `AuthFilter`, `RoleFilter`, `ThrottleFilter`)
+```json
+{
+  "success": false,
+  "code": "TOKEN_INVALID",
+  "message": "Sesi login tidak ditemukan di server. Silakan masuk kembali.",
+  "server_time": "2026-12-22T08:30:00+08:00",
+  "server_time_display": "08.30 WITA"
+}
+```
+*(Untuk `429 RATE_LIMIT_EXCEEDED`, properti `retry_after_seconds` dan header `Retry-After` ikut disertakan.)*
+
+### 3.3 `ApiSuccessEnvelope` & `ApiErrorEnvelope` (`/api/admin/*` dan `/api/*`)
+```json
+{
+  "success": true,
+  "message": "OK",
+  "server_time": "2026-12-22T08:30:00+08:00",
+  "server_time_display": "08.30 WITA",
+  "data": {}
 }
 ```
 
 ---
 
-## 3. Akun Demo (`DemoSeeder`)
+## 4. Bagian A — API v1 (`/api/v1/*`, 25 Endpoint)
 
-Password untuk semua akun demo: `password123`
+### 4.1 `v1 · Health & Time` (2 endpoint)
 
-| Role | `identifier` (NIM/NIDN) | Nama |
-| :--- | :--- | :--- |
-| `admin` | `ADMIN01` | Bagian Akademik |
-| `dosen` | `19850101` | Dr. Ahmad Fauzi, M.Kom. |
-| `dosen` | `0412088901` | Dr. Hendra Wijaya, M.Kom. |
-| `mahasiswa` | `2201001` | Mahasiswa Contoh |
-| `mahasiswa` | `220101001`, `220101002`, `220101003` | Budi, Siti, Dimas (sesuai demo Flutter) |
-
----
-
-## 4. Kontrak API Utama `/api/v1` (Sinkron 100% dengan `RemoteApiService`)
-
-### 4.1 Autentikasi, Profil & Pendaftaran Wajah
-
-| Method | Endpoint | Auth | Deskripsi |
+| Method | Path | Auth | Ringkasan |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/health` | Publik | Cek status layanan & `server_time` |
-| `GET` | `/api/v1/server-time` | Publik | Ambil `server_time` |
-| `POST` | `/api/v1/auth/login` | Publik | Login (`identifier`, `password`, `device_id` wajib untuk mahasiswa, `device_name`; akun `admin` ditolak `403 ROLE_NOT_SUPPORTED`) — *rate limit 10/menit* |
-| `GET` | `/api/v1/me` | Auth | Profil user, `face_embedding`, `campus_locations` |
-| `PATCH` | `/api/v1/me/settings` | Auth | Update preferensi pengingat kelas (`reminder_enabled`) |
-| `POST` | `/api/v1/auth/change-password` | Auth | Ubah kata sandi & cabut sesi lain — *rate limit 20/menit* |
-| `POST` | `/api/v1/auth/logout` | Auth | Cabut token aktif |
-| `GET` | `/api/v1/notifications` | Auth | Daftar 50 notifikasi terbaru pengguna |
-| `PATCH` | `/api/v1/notifications/{id}/read` | Auth | Tandai notifikasi sebagai sudah dibaca |
-| `POST` | `/api/v1/face/enroll` | Student | Simpan centroid embedding (`model_version`, `sample_count`, `embedding`) & kunci wajah |
-| `POST` | `/api/v1/face/reregister-request` | Student | Ajukan daftar ulang wajah (`reason` min 5 karakter) ke akademik |
+| `GET` | `/api/v1/health` | Publik | Cek kesehatan server (`ApiSuccessEnvelope` + `HealthData`) |
+| `GET` | `/api/v1/server-time` | Publik | Ambil waktu server `Asia/Makassar` (`ApiSuccessEnvelope` + `ServerTimeData`) |
 
-#### Contoh Response `POST /api/v1/auth/login` (`200 OK`)
+### 4.2 `v1 · Auth & Profile` (5 endpoint)
+
+| Method | Path | Auth / Limit | Ringkasan |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/login` | Publik · 10/mnt | Login `student`/`lecturer`, *device binding* 1:1, & buat JWT (`admin` ditolak `403 ROLE_NOT_SUPPORTED`) |
+| `GET` | `/api/v1/me` | Auth | Profil user, `face_embedding` terdekripsi, dan `campus_locations` |
+| `PATCH` | `/api/v1/me/settings` | Auth | Perbarui preferensi pengingat kelas (`reminder_enabled`) |
+| `POST` | `/api/v1/auth/logout` | Auth | Logout dan cabut token JWT aktif |
+| `POST` | `/api/v1/auth/change-password` | Auth · 20/mnt | Ubah kata sandi dan cabut seluruh sesi token lain |
+
+#### Contoh `POST /api/v1/auth/login`
+Request:
+```json
+{
+  "identifier": "2310817110001",
+  "password": "password123",
+  "device_id": "dev_0805bdb9-baaa-4eb5-9b5f-a63bf01e4bcc",
+  "device_name": "POCO 2412DPC0AG"
+}
+```
+Response `200 OK`:
 ```json
 {
   "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...",
   "user": {
     "id": "6",
     "role": "mahasiswa",
-    "identifier": "220101001",
-    "full_name": "Budi Santoso (Demo)",
-    "email": "budi.demo@hadira.ac.id",
-    "study_program": "Teknik Informatika",
-    "active_semester": 4,
-    "class_group": "TI-4A",
-    "bound_device_id": "A1B2-C3D4",
+    "identifier": "2310817110001",
+    "full_name": "Ahmad Rifqi Maulana",
+    "email": "2310817110001@mhs.ulm.ac.id",
+    "study_program": "S1 Teknologi Informasi (FT ULM)",
+    "active_semester": 5,
+    "class_group": "TI-A",
+    "bound_device_id": "dev_0805bdb9-baaa-4eb5-9b5f-a63bf01e4bcc",
     "has_face_profile": false,
     "face_is_locked": false,
     "face_status": "unregistered",
@@ -100,149 +132,305 @@ Password untuk semua akun demo: `password123`
   "campus_locations": [
     {
       "id": "1",
-      "name": "Gedung Teknik · Lab 1",
-      "latitude": -3.29861,
-      "longitude": 114.58911,
-      "radius_meters": 100.0
+      "name": "Gedung Fakultas Teknik ULM (Banjarmasin) · Lab Rekayasa Perangkat Lunak",
+      "latitude": -3.289184,
+      "longitude": 114.594804,
+      "radius_meters": 120.0
     }
   ],
-  "server_time": "2026-12-15T17:30:00+08:00"
+  "server_time": "2026-12-22T08:30:00+08:00"
 }
 ```
 
----
+### 4.3 `v1 · Face Biometric` (2 endpoint)
 
-### 4.2 Mahasiswa — Jadwal, Presensi On-Device, Riwayat & Surat Izin
-
-| Method | Endpoint | Auth | Deskripsi |
+| Method | Path | Auth | Ringkasan |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/classes/today` | Student | Daftar kelas hari ini (`classes`) beserta `session` aktif & status hadir |
-| `POST` | `/api/v1/sessions/{sessionId}/challenge` | Student | Terbitkan `challenge_token` sekali pakai (berlaku 60 detik) |
-| `POST` | `/api/v1/sessions/{sessionId}/attend` | Student | Kirim hasil matching TFLite + liveness + GPS untuk mencatat `HADIR` |
-| `GET` | `/api/v1/attendance/history` | Student | Ringkasan per matkul (`summaries`) dan riwayat presensi (`records`) |
-| `GET` | `/api/v1/leaves` | Student | Daftar pengajuan surat mahasiswa (`leaves`) |
-| `POST` | `/api/v1/leaves` | Student | Ajukan surat (`multipart/form-data`: `session_id`, `leave_type`, `reason`, `attachment`) |
-| `GET` | `/api/v1/leaves/{id}/attachment` | Auth | Unduh lampiran surat (pemilik, dosen pengampu, atau admin) |
+| `POST` | `/api/v1/face/enroll` | `student` | Simpan centroid *embedding* wajah on-device dan kunci profil wajah |
+| `POST` | `/api/v1/face/reregister-request` | `student` | Ajukan permintaan daftar ulang wajah ke Bagian Akademik (`reason` min. 5 karakter) |
 
-#### Contoh Payload `POST /api/v1/sessions/{sessionId}/attend`
+#### Contoh Request `POST /api/v1/face/enroll`
+```json
+{
+  "model_version": "mobilefacenet_v1",
+  "sample_count": 3,
+  "embedding": [0.0123, -0.0456, 0.0789]
+}
+```
+
+### 4.4 `v1 · Student` (4 endpoint)
+
+| Method | Path | Auth | Parameter | Ringkasan |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/notifications` | Auth | — | Daftar 50 notifikasi terbaru pengguna |
+| `PATCH` | `/api/v1/notifications/{id}/read` | Auth | `id` (path) | Tandai notifikasi sebagai sudah dibaca |
+| `GET` | `/api/v1/classes/today` | `student` | `?day_of_week=1..7` | Daftar kelas mahasiswa hari ini (atau hari tertentu) beserta sesi aktif & status hadir |
+| `GET` | `/api/v1/attendance/history` | `student` | — | Ringkasan per mata kuliah (`summaries`) dan riwayat presensi (`records`) |
+
+### 4.5 `v1 · Attendance` (2 endpoint)
+
+| Method | Path | Auth / Limit | Ringkasan |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/sessions/{sessionId}/challenge` | `student` · 30/mnt | Terbitkan `challenge_token` sekali pakai berlaku 60 detik |
+| `POST` | `/api/v1/sessions/{sessionId}/attend` | `student` · 30/mnt | Kirim hasil verifikasi wajah TFLite, *liveness*, dan GPS untuk mencatat presensi |
+
+#### Contoh Request `POST /api/v1/sessions/{sessionId}/attend`
 ```json
 {
   "challenge_token": "8e4f9b...",
-  "device_id": "A1B2-C3D4",
+  "device_id": "dev_0805bdb9-baaa-4eb5-9b5f-a63bf01e4bcc",
   "similarity_score": 0.915,
   "liveness_passed": true,
   "liveness_actions": ["BLINK", "TURN_LEFT"],
   "is_rooted": false,
   "location": {
-    "latitude": -3.29862,
-    "longitude": 114.58912,
+    "latitude": -3.28919,
+    "longitude": 114.59481,
     "accuracy": 12.0,
     "is_mock_location": false
   }
 }
 ```
 
----
+### 4.6 `v1 · Leaves` (3 endpoint)
 
-### 4.3 Dosen — Kelas, Sesi Presensi, Roster, Manual & Review Surat
-
-| Method | Endpoint | Auth | Deskripsi |
+| Method | Path | Auth / Limit | Ringkasan |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/lecturer/classes/today` | Lecturer | Daftar kelas yang diampu dosen (`classes`) |
-| `POST` | `/api/v1/lecturer/sessions/open` | Lecturer | Buka sesi (`class_id`, `location_id`, `duration_minutes`, `late_tolerance_minutes`) |
-| `POST` | `/api/v1/lecturer/sessions/{sessionId}/close` | Lecturer | Tutup sesi & tandai yang belum presensi sebagai `tanpa_keterangan` (`ALPA`) |
-| `GET` | `/api/v1/lecturer/sessions/{sessionId}/records` | Lecturer | Daftar hadir mahasiswa (`roster`) pada sesi tersebut |
-| `POST` | `/api/v1/lecturer/sessions/{sessionId}/manual-attend` | Lecturer | Catat presensi manual (`student_id`, `status`: `HADIR`\|`TERLAMBAT`\|`IZIN`\|`SAKIT`\|`ALPA`, `note` wajib -> log audit) |
-| `GET` | `/api/v1/lecturer/leaves` | Lecturer | Daftar surat izin/sakit (`?status=PENDING\|APPROVED\|REJECTED`) |
-| `PATCH` | `/api/v1/lecturer/leaves/{leaveId}/review` | Lecturer | Review surat (`decision`: `APPROVED`\|`REJECTED`, `review_note`) |
+| `GET` | `/api/v1/leaves/{id}/attachment` | Auth | Unduh lampiran surat izin/sakit (pemilik, dosen pengampu, atau admin) |
+| `GET` | `/api/v1/leaves` | `student` | Daftar pengajuan surat izin/sakit mahasiswa |
+| `POST` | `/api/v1/leaves` | `student` · 30/mnt | Ajukan surat (`multipart/form-data`: `session_id`, `leave_type`, `reason`, `attachment` PDF/JPG/PNG maks. 5 MB) |
+
+### 4.7 `v1 · Lecturer` (7 endpoint)
+
+| Method | Path | Auth | Parameter / Body Utama | Ringkasan |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/lecturer/classes/today` | `lecturer` | — | Daftar kelas yang diampu dosen |
+| `POST` | `/api/v1/lecturer/sessions/open` | `lecturer` | `class_id`, `location_id`, `duration_minutes`, `late_tolerance_minutes` | Buka sesi presensi oleh dosen |
+| `POST` | `/api/v1/lecturer/sessions/{sessionId}/close` | `lecturer` | `sessionId` (path) | Tutup sesi presensi & tandai yang belum absen sebagai `ALPA` |
+| `GET` | `/api/v1/lecturer/sessions/{sessionId}/records` | `lecturer` | `sessionId` (path) | Daftar hadir mahasiswa (`roster`) pada sesi |
+| `POST` | `/api/v1/lecturer/sessions/{sessionId}/manual-attend` | `lecturer` | `student_id`, `status`, `note` (wajib) | Catat/ubah presensi manual mahasiswa + log audit |
+| `GET` | `/api/v1/lecturer/leaves` | `lecturer` | `?status=PENDING\|APPROVED\|REJECTED` | Daftar surat izin/sakit pada kelas yang diampu |
+| `PATCH` | `/api/v1/lecturer/leaves/{leaveId}/review` | `lecturer` | `decision` (`APPROVED`\|`REJECTED`), `review_note` | Setujui atau tolak surat izin/sakit |
+
+#### Contoh Payload Utama Dosen
+`POST /api/v1/lecturer/sessions/open`:
+```json
+{
+  "class_id": "1",
+  "location_id": "1",
+  "duration_minutes": 45,
+  "late_tolerance_minutes": 15
+}
+```
+`POST /api/v1/lecturer/sessions/{sessionId}/manual-attend`:
+```json
+{
+  "student_id": "6",
+  "status": "HADIR",
+  "note": "Kamera mahasiswa bermasalah, diverifikasi langsung di kelas."
+}
+```
+`PATCH /api/v1/lecturer/leaves/{leaveId}/review`:
+```json
+{
+  "decision": "APPROVED",
+  "review_note": "Surat keterangan dokter terverifikasi."
+}
+```
 
 ---
 
-## 5. Endpoint Tambahan / Admin (`/api/...`)
+## 5. Bagian B — Admin API (`/api/admin/*`, 15 Endpoint)
 
-Selain `/api/v1/...`, endpoint berikut tetap tersedia di prefix `/api`:
-- **Admin / Bagian Akademik (`role: admin`)**:
-  - `GET /api/admin/face-requests?status=pending_reregistration&q=...` — Daftar pengajuan daftar ulang / profil wajah
-  - `GET /api/admin/face-audit-logs?limit=50` — Riwayat audit reset wajah
-  - `POST /api/admin/face-requests/{userId}/approve` — Setujui daftar ulang wajah (hapus embedding lama, kirim notifikasi, catat audit log)
-  - `POST /api/admin/face-requests/{userId}/reject` — Tolak daftar ulang wajah (`note` min 3 karakter, kembalikan status `registered`, kirim notifikasi, catat audit log)
-  - `DELETE /api/admin/users/{userId}/face` — Hapus data biometrik wajah & catat audit log
-  - `POST /api/admin/users/{userId}/reset-device` — Reset device binding mahasiswa
-  - `POST /api/admin/users/{userId}/reset-password` — Reset kata sandi
-  - `GET/POST /api/admin/users`, `GET/POST /api/admin/locations`, `GET/POST /api/admin/courses`, `POST /api/admin/courses/{courseId}/enrollments`, `POST /api/admin/courses/{courseId}/schedules`
-- **Panel Web Admin CI4 (`/admin`)**:
-  - `GET/POST /admin/login` — Login sesi web admin (`ADMIN01` / `password123`)
-  - `GET /admin` — Dashboard ringkasan & log audit biometrik terbaru
-  - `GET /admin/face-requests` — Review pengajuan reset wajah (Setujui / Tolak / Hapus + Log Audit)
-  - `GET /admin/users` — Manajemen pengguna, tambah akun, reset perangkat HP (`DEVICE_MISMATCH`), & reset sandi
-  - `GET /admin/academics` — Kelola lokasi geofence, mata kuliah, pendaftaran mahasiswa, & jadwal kuliah
-- **Akun & Notifikasi (`/api/...`)**:
-  - `POST /api/auth/change-password`, `PATCH /api/me/settings`, `GET /api/notifications`, `PATCH /api/notifications/{id}/read`, `GET /api/locations`
+Seluruh endpoint ini memerlukan JWT dengan `role: admin` (diperoleh melalui `POST /api/auth/login`). Untuk antarmuka web berbasis sesi, tersedia juga **Panel Web Admin CI4** di `/admin` (`GET /admin`, `/admin/face-requests`, `/admin/users`, `/admin/academics`).
 
----
+### 5.1 `Admin · Face Reset & Audit` (5 endpoint)
 
-## 6. Referensi Kode Error (`/api/v1`)
-
-| Code | HTTP | Penyebab |
+| Method | Path | Ringkasan |
 | :--- | :--- | :--- |
+| `GET` | `/api/admin/face-requests` | Daftar profil & permintaan daftar ulang wajah (`?status=...&q=...`) |
+| `GET` | `/api/admin/face-audit-logs` | Riwayat audit reset & penghapusan biometrik wajah (`?limit=50`) |
+| `POST` | `/api/admin/face-requests/{userId}/approve` | Setujui permintaan daftar ulang wajah mahasiswa |
+| `POST` | `/api/admin/face-requests/{userId}/reject` | Tolak permintaan daftar ulang wajah (`note` min. 3 karakter) |
+| `DELETE` | `/api/admin/users/{userId}/face` | Hapus data biometrik wajah mahasiswa |
+
+### 5.2 `Admin · Users & Master Data` (10 endpoint)
+
+| Method | Path | Ringkasan |
+| :--- | :--- | :--- |
+| `POST` | `/api/admin/users/{userId}/reset-device` | Reset *device binding* mahasiswa & cabut token aktifnya |
+| `POST` | `/api/admin/users/{userId}/reset-password` | Reset kata sandi pengguna & cabut semua token aktifnya |
+| `GET` | `/api/admin/users` | Daftar pengguna beserta status device & biometrik wajah |
+| `POST` | `/api/admin/users` | Tambah pengguna baru |
+| `GET` | `/api/admin/locations` | Daftar seluruh lokasi kampus |
+| `POST` | `/api/admin/locations` | Tambah lokasi kampus baru |
+| `GET` | `/api/admin/courses` | Daftar mata kuliah |
+| `POST` | `/api/admin/courses` | Tambah mata kuliah baru |
+| `POST` | `/api/admin/courses/{courseId}/enrollments` | Daftarkan mahasiswa ke mata kuliah |
+| `POST` | `/api/admin/courses/{courseId}/schedules` | Tambah jadwal mingguan mata kuliah |
+
+---
+
+## 6. Bagian C — Legacy / Extended API (`/api/*`, 34 Endpoint)
+
+Endpoint extended dengan format envelope `ApiSuccessEnvelope` / `ApiErrorEnvelope`.
+
+### 6.1 `Legacy · Health & Auth` (7 endpoint)
+
+| Method | Path | Ringkasan |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Cek kesehatan server |
+| `GET` | `/api/server-time` | Ambil waktu server `Asia/Makassar` |
+| `POST` | `/api/auth/login` | Login pengguna (`student`, `lecturer`, `admin`) dan ikat perangkat mahasiswa |
+| `POST` | `/api/auth/logout` | Logout dan cabut token aktif |
+| `POST` | `/api/auth/change-password` | Ubah kata sandi akun aktif |
+| `GET` | `/api/me` | Ambil profil pengguna, device terikat, dan status wajah |
+| `PATCH` | `/api/me/settings` | Perbarui preferensi pengingat kelas |
+
+### 6.2 `Legacy · Face` (4 endpoint)
+
+| Method | Path | Ringkasan |
+| :--- | :--- | :--- |
+| `GET` | `/api/face/status` | Cek status registrasi wajah mahasiswa |
+| `POST` | `/api/face/register` | Simpan persetujuan dan metadata/template wajah on-device |
+| `GET` | `/api/face/template` | Ambil cadangan vektor *embedding* terdekripsi untuk restore di HP terikat |
+| `POST` | `/api/face/reregister-request` | Ajukan daftar ulang wajah ke bagian akademik |
+
+### 6.3 `Legacy · Student & Attendance` (10 endpoint)
+
+| Method | Path | Ringkasan |
+| :--- | :--- | :--- |
+| `GET` | `/api/notifications` | Daftar 50 notifikasi terbaru pengguna |
+| `PATCH` | `/api/notifications/{id}/read` | Tandai notifikasi sebagai sudah dibaca |
+| `GET` | `/api/student/dashboard` | Dashboard beranda mahasiswa (sesi aktif, statistik 4 status, jadwal hari ini) |
+| `GET` | `/api/student/schedules` | Jadwal kuliah mahasiswa per tanggal atau hari |
+| `GET` | `/api/student/courses/{courseId}` | Detail mata kuliah dan progres kehadiran |
+| `GET` | `/api/student/attendances` | Riwayat presensi mahasiswa |
+| `GET` | `/api/student/attendances/{id}` | Detail satu presensi |
+| `POST` | `/api/sessions/{sessionId}/preflight` | Validasi GPS geofence dan keamanan HP, terbitkan challenge liveness 60 detik |
+| `POST` | `/api/sessions/{sessionId}/verify-failed` | Catat kegagalan verifikasi wajah di perangkat (maks. 3x) |
+| `POST` | `/api/sessions/{sessionId}/submit` | Kirim hasil verifikasi wajah & liveness on-device untuk mencatat hadir |
+
+### 6.4 `Legacy · Leaves` (4 endpoint)
+
+| Method | Path | Ringkasan |
+| :--- | :--- | :--- |
+| `GET` | `/api/leaves/{id}/attachment` | Unduh lampiran surat (pemilik, dosen pengampu, atau admin) |
+| `GET` | `/api/student/leaves` | Daftar pengajuan surat izin/sakit mahasiswa |
+| `POST` | `/api/student/leaves` | Ajukan surat izin/sakit dengan lampiran opsional (PDF/JPG/PNG maks. 5 MB) |
+| `GET` | `/api/student/leaves/eligible-sessions` | Daftar sesi kuliah yang bisa dipilih saat mengajukan surat |
+
+### 6.5 `Legacy · Lecturer` (9 endpoint)
+
+| Method | Path | Ringkasan |
+| :--- | :--- | :--- |
+| `GET` | `/api/locations` | Daftar lokasi kampus aktif (akses `lecturer` & `admin`) |
+| `GET` | `/api/lecturer/classes/today` | Daftar kelas yang diampu dosen dan jumlah surat menunggu tinjauan |
+| `POST` | `/api/lecturer/sessions` | Buka sesi presensi baru |
+| `GET` | `/api/lecturer/sessions/{sessionId}/monitor` | Monitor kehadiran mahasiswa pada suatu sesi |
+| `POST` | `/api/lecturer/sessions/{sessionId}/manual-attendance` | Catat/ubah presensi mahasiswa secara manual (wajib alasan + log audit) |
+| `POST` | `/api/lecturer/sessions/{sessionId}/close` | Tutup sesi presensi dan tandai mahasiswa belum hadir sebagai `tanpa_keterangan` |
+| `GET` | `/api/lecturer/leaves` | Daftar surat izin/sakit pada kelas yang diampu dosen |
+| `GET` | `/api/lecturer/leaves/{leaveId}` | Detail surat izin/sakit |
+| `POST` | `/api/lecturer/leaves/{leaveId}/review` | Setujui atau tolak surat izin/sakit |
+
+---
+
+## 7. Ringkasan Skema Data Utama (`components.schemas`)
+
+| Skema | Field Utama |
+| :--- | :--- |
+| `V1User` | `id`, `role` (`mahasiswa`/`dosen`/`admin`), `identifier`, `full_name`, `email`, `study_program`, `active_semester`, `class_group`, `bound_device_id`, `has_face_profile`, `face_is_locked`, `face_status`, `face_enrolled_at` |
+| `V1Location` | `id`, `name`, `latitude`, `longitude`, `radius_meters` |
+| `V1Session` | `id`, `class_id`, `status` (`OPEN`/`CLOSED`), `location` (`V1Location`), `opened_at`, `late_after_at`, `closes_at` |
+| `V1TodayClass` | `class_id`, `course_code`, `course_name`, `class_group`, `semester`, `lecturer_name`, `schedule_time_label`, `location`, `enrolled_student_count`, `session` (nullable), `my_attendance_status`, `my_recorded_at` |
+| `V1AttendanceRecord` | `id`, `session_id`, `course_code`, `course_name`, `meeting_label`, `location_name`, `status`, `method` (`FACE_BIOMETRIC`/`MANUAL_LECTURER`/`LEAVE_APPROVED`), `recorded_at`, `similarity_score`, `distance_meters`, `note` |
+| `V1AttendanceSummary` | `course_code`, `course_name`, `total_meetings`, `hadir_count`, `terlambat_count`, `sakit_count`, `izin_count`, `alpa_count` |
+| `V1RosterItem` | `student_id`, `nim`, `full_name`, `class_group`, `status`, `method`, `similarity_score`, `distance_meters`, `note`, `recorded_at` |
+| `V1LeaveRequest` | `id`, `session_id`, `course_code`, `course_name`, `student_id`, `student_name`, `student_nim`, `leave_type` (`SAKIT`/`IZIN`), `reason`, `attachment_file_name`, `attachment_mime_type`, `attachment_size_bytes`, `status` (`PENDING`/`APPROVED`/`REJECTED`), `created_at`, `review_note`, `reviewed_by_name`, `reviewed_at`, `attachment_url` |
+| `V1Notification` | `id`, `type`, `title`, `body`, `is_read`, `created_at` |
+| `AttendanceStatus` | `hadir`, `izin`, `sakit`, `tanpa_keterangan` |
+| `V1ErrorResponse` | `code`, `message`, `server_time` |
+| `FilterErrorResponse` | `success`, `code`, `message`, `retry_after_seconds` (opsional), `server_time`, `server_time_display` |
+| `ApiSuccessEnvelope` / `ApiErrorEnvelope` | `success`, `message`, `server_time`, `server_time_display`, `data` / (`code`, `errors`) |
+
+---
+
+## 8. Referensi Kode Error HTTP
+
+| Code | HTTP | Keterangan |
+| :--- | :---: | :--- |
 | `INVALID_CREDENTIALS` | 401 | NIM/NIDN atau kata sandi salah |
-| `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` / `TOKEN_REVOKED` | 401 | Token tidak ada / tidak valid / habis masa berlaku / sudah dicabut (`AuthFilter`) |
+| `TOKEN_MISSING` | 401 | Header `Authorization: Bearer` tidak ditemukan |
+| `TOKEN_INVALID` | 401 | Signature/payload JWT tidak valid **atau** token tidak ditemukan di `personal_access_tokens` (`AuthFilter`) |
+| `TOKEN_EXPIRED` | 401 | Masa aktif JWT telah berakhir |
+| `TOKEN_REVOKED` | 401 | Token telah dicabut (`revoked_at` terisi karena logout / reset HP / reset sandi) |
 | `ACCOUNT_INACTIVE` | 401 / 403 | Akun tidak aktif (`401` di `AuthFilter`, `403` saat login) |
-| `ROLE_NOT_SUPPORTED` | 403 | Akun `admin` login melalui `/api/v1/auth/login` (khusus aplikasi mobile) |
+| `ROLE_NOT_SUPPORTED` | 403 | Akun `admin` login ke `/api/v1/auth/login` (khusus aplikasi mobile) |
 | `DEVICE_ID_REQUIRED` | 422 | Mahasiswa tidak mengirim `device_id` saat login |
-| `DEVICE_MISMATCH` | 403 | HP tidak sesuai device binding akun mahasiswa (aturan 1:1) |
-| `FACE_LOCKED` | 403 | Profil wajah sudah terkunci (tidak bisa daftar ulang tanpa reset admin) |
-| `FACE_NOT_REGISTERED` | 400 / 403 | Profil wajah belum terdaftar (`400` saat ajukan daftar ulang, `403` saat minta challenge) |
-| `CHALLENGE_EXPIRED` | 403 | Token challenge 60 detik sudah habis atau sudah dipakai |
+| `DEVICE_MISMATCH` | 403 | HP tidak cocok dengan *device binding* akun atau sudah terikat ke mahasiswa lain |
+| `FACE_LOCKED` | 403 | Profil wajah terkunci (butuh reset dari admin) |
+| `FACE_NOT_REGISTERED` | 400 / 403 | Profil wajah belum terdaftar |
+| `CHALLENGE_EXPIRED` | 403 | `challenge_token` 60 detik kedaluwarsa atau sudah dipakai |
 | `FACE_MISMATCH` | 403 | Skor kemiripan wajah di bawah threshold (`0.75`) |
-| `MOCK_LOCATION_DETECTED` | 403 | Fake GPS terdeteksi |
-| `OUTSIDE_CAMPUS_RADIUS` | 403 | Posisi di luar radius geofence kampus |
-| `DEVICE_SECURITY_VIOLATION` | 403 | Perangkat terdeteksi root/jailbreak |
+| `MOCK_LOCATION_DETECTED` | 403 | Lokasi palsu (*Fake GPS*) terdeteksi |
+| `OUTSIDE_CAMPUS_RADIUS` | 403 | Posisi di luar radius geofence lokasi sesi |
+| `DEVICE_SECURITY_VIOLATION` | 403 | Perangkat terdeteksi *root* / *jailbreak* |
 | `FORBIDDEN` | 403 | Role atau kepemilikan resource tidak sesuai |
-| `VALIDATION_ERROR` | 422 | Parameter atau field wajib tidak valid / kosong |
-| `INVALID_CURRENT_PASSWORD` | 400 | Kata sandi saat ini tidak cocok saat ganti password |
+| `VALIDATION_ERROR` | 422 | Field wajib kosong, format salah, atau `device_id` > 128 karakter |
+| `INVALID_CURRENT_PASSWORD` | 400 | Kata sandi lama tidak cocok |
 | `PASSWORD_CONFIRMATION_MISMATCH` | 422 | Konfirmasi kata sandi baru tidak cocok |
-| `INVALID_EMBEDDING` | 400 | Vektor embedding wajah kosong / tidak valid |
+| `INVALID_EMBEDDING` | 400 | Vektor *embedding* kosong atau bukan angka |
 | `SESSION_CLOSED` | 400 | Sesi sudah ditutup atau melewati `closes_at` |
-| `GPS_REQUIRED` | 400 | Koordinat GPS (`latitude`/`longitude`) tidak dikirim atau tidak numerik |
-| `LIVENESS_REQUIRED` | 400 | Aksi liveness (< 2 aksi valid atau `liveness_passed = false`) |
-| `POOR_GPS_ACCURACY` | 400 | Akurasi GPS > 50 meter |
-| `INVALID_ATTACHMENT` | 400 | Lampiran surat wajib PDF/JPG/PNG maksimal 5 MB |
+| `GPS_REQUIRED` / `POOR_GPS_ACCURACY` | 400 | Koordinat GPS tidak valid atau akurasi > 50 meter |
+| `LIVENESS_REQUIRED` | 400 | Deteksi *liveness* tidak terpenuhi (< 2 aksi valid) |
+| `INVALID_ATTACHMENT` | 400 | Lampiran wajib PDF/JPG/PNG maksimal 5 MB |
 | `NOTE_REQUIRED` | 400 | Catatan/alasan wajib diisi saat presensi manual |
-| `SESSION_ALREADY_OPEN` | 409 | Sesi presensi untuk kelas tersebut masih aktif/terbuka |
-| `ALREADY_ATTENDED` | 409 | Mahasiswa sudah tercatat di sesi tersebut |
-| `ALREADY_PENDING` | 409 | Pengajuan daftar ulang wajah masih berstatus `pending_reregistration` |
-| `DUPLICATE_LEAVE_REQUEST` | 409 | Pengajuan surat izin/sakit untuk sesi ini sudah ada |
-| `RATE_LIMIT_EXCEEDED` | 429 | Terlalu banyak permintaan dalam 1 menit (`Retry-After` header disertakan) |
-| `NOT_FOUND` / `SESSION_NOT_FOUND` / `ATTACHMENT_NOT_FOUND` / `FILE_MISSING` | 404 | Data, sesi, atau file lampiran tidak ditemukan |
-| `ENCRYPTION_ERROR` / `LOCATION_NOT_FOUND` | 500 | Konfigurasi enkripsi server gagal atau referensi lokasi sesi hilang |
+| `NOT_FOUND` / `SESSION_NOT_FOUND` / `ATTACHMENT_NOT_FOUND` / `FILE_MISSING` | 404 | Resource atau file lampiran tidak ditemukan |
+| `SESSION_ALREADY_OPEN` / `ALREADY_ATTENDED` / `ALREADY_PENDING` / `DUPLICATE_LEAVE_REQUEST` | 409 | Konflik status atau duplikasi data |
+| `RATE_LIMIT_EXCEEDED` | 429 | Melebihi batas permintaan per menit (`Retry-After` disertakan) |
+| `SESSION_PERSIST_FAILED` | 500 | Gagal menyimpan *device binding* / token sesi ke database (transaksi di-*rollback*) |
+| `DEVICE_RESET_FAILED` | 500 | Gagal mereset *device binding* karena kesalahan database (transaksi di-*rollback*) |
+| `ENCRYPTION_ERROR` / `LOCATION_NOT_FOUND` | 500 | Gagal enkripsi *embedding* atau referensi lokasi sesi tidak ditemukan |
 
 ---
 
-## 6A. Checklist Deployment Produksi
+## 9. Akun Uji Seeder
 
-1. Set di `.env` server:
-   - `CI_ENVIRONMENT = production`
-   - `app.baseURL = 'https://api.domain-anda.ac.id/'`
-   - `app.forceGlobalSecureRequests = true` *(set `false` / `FORCE_HTTPS=false` apabila TLS/HTTPS diakhiri di reverse proxy seperti Render agar tidak terjadi infinite redirect)*
-   - `jwt.secret = '<minimal-32-karakter-acak>'` (wajib; `JwtService` menolak start tanpa secret kuat di production)
-   - `encryption.key = 'hex2bin:<64-hex-chars>'`
-   - `cors.allowedOrigins = 'https://admin.domain-anda.ac.id'` (opsional bila ada web admin)
-2. Arahkan document root Nginx/Apache ke folder `public/`, pastikan `writable/` memiliki izin tulis, dan jadwalkan cron harian:
-   ```bash
-   0 2 * * * cd /path/to/yuk-hadir-backend && php spark app:prune >> writable/logs/prune.log 2>&1
-   ```
-3. Build Flutter dengan URL produksi:
-   ```bash
-   flutter build apk --release --dart-define=API_BASE_URL=https://api.domain-anda.ac.id/api/v1
-   ```
+Password default akun uji adalah `password123` (dapat diganti via `SEED_DEMO_PASSWORD`).
+
+### 9.1 `UlmSeeder` (Dataset Universitas Lambung Mangkurat)
+- **Admin:** `ADMIN01` (Bagian Akademik ULM)
+- **Dosen (NIP):** `198405122010121001` (TI), `198709212014042002` (TI), `198203152008121003` (Ilkom), `198911042015042001` (Pilkom)
+- **Mahasiswa (NIM):** `2310817110001` s.d. `2310817320006` (TI-A; `2310817310003` berstatus `pending_reregistration`), `2311016110001` s.d. `2311016310003` (ILKOM-A), `2310131110001` s.d. `2310131310003` (PILKOM-A)
+
+### 9.2 `DemoSeeder`
+- **Admin:** `ADMIN01`
+- **Dosen:** `19850101`, `0412088901`
+- **Mahasiswa:** `2201001`, `220101001`, `220101002`, `220101003`
 
 ---
 
-## 7. Daftar Endpoint Legacy / Extended (`/api/...`)
+## 10. Koneksi dari Frontend Flutter
 
-Untuk kompatibilitas atau integrasi panel web/admin tambahan, rute berikut juga tersedia di prefix `/api`:
+Konfigurasi URL API di Flutter dilakukan melalui `--dart-define=API_BASE_URL=...`:
+```bash
+# Android Emulator ke backend lokal (default)
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080/api/v1
 
-- **Publik & Profil**: `GET /api/health`, `GET /api/server-time`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/me`, `GET /api/leaves/{id}/attachment`
-- **Mahasiswa**: `GET /api/face/status`, `POST /api/face/register`, `GET /api/face/template`, `POST /api/face/reregister-request`, `GET /api/student/dashboard`, `GET /api/student/schedules`, `GET /api/student/courses/{courseId}`, `GET /api/student/attendances`, `GET /api/student/attendances/{id}`, `POST /api/sessions/{sessionId}/preflight`, `POST /api/sessions/{sessionId}/verify-failed`, `POST /api/sessions/{sessionId}/submit`, `GET /api/student/leaves`, `GET /api/student/leaves/eligible-sessions`, `POST /api/student/leaves`
-- **Dosen**: `GET /api/lecturer/classes/today`, `POST /api/lecturer/sessions`, `GET /api/lecturer/sessions/{sessionId}/monitor`, `POST /api/lecturer/sessions/{sessionId}/manual-attendance`, `POST /api/lecturer/sessions/{sessionId}/close`, `GET /api/lecturer/leaves`, `GET /api/lecturer/leaves/{leaveId}`, `POST /api/lecturer/leaves/{leaveId}/review`
+# Perangkat fisik via LAN
+flutter run --dart-define=API_BASE_URL=http://<IP_LAPTOP>:8080/api/v1
+
+# Build rilis ke backend produksi (Render)
+flutter build apk --release --dart-define=API_BASE_URL=https://<service>.onrender.com/api/v1
+```
+
+---
+
+## 11. Verifikasi Sinkronisasi Swagger
+
+Pastikan setiap perubahan route di `app/Config/Routes.php` juga diperbarui di [docs/openapi.yaml](./docs/openapi.yaml), lalu jalankan:
+```bash
+vendor/bin/phpunit --no-coverage tests/unit
+```
+Pengujian `tests/unit/OpenApiSyncTest.php` akan memverifikasi bahwa seluruh endpoint API sinkron 100% dengan spesifikasi OpenAPI/Swagger.
