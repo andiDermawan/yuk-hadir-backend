@@ -422,7 +422,7 @@ flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080/api/v1
 flutter run --dart-define=API_BASE_URL=http://<IP_LAPTOP>:8080/api/v1
 
 # Build rilis ke backend produksi (Render)
-flutter build apk --release --dart-define=API_BASE_URL=https://<service>.onrender.com/api/v1
+flutter build apk --release --dart-define=API_BASE_URL=https://yuk-hadir-backend.onrender.com/api/v1
 ```
 
 ---
