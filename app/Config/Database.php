@@ -204,38 +204,121 @@ class Database extends Config
         }
 
         if (env('database.default.hostname') === null && ($host = env('DB_HOST'))) {
-            $this->default['hostname'] = (string) $host;
+            $this->default['hostname'] = trim((string) $host);
         }
         if (env('database.default.port') === null && ($port = env('DB_PORT'))) {
             $this->default['port'] = (int) $port;
         }
         if (env('database.default.database') === null && ($db = env('DB_NAME') ?? env('DB_DATABASE'))) {
-            $this->default['database'] = (string) $db;
+            $this->default['database'] = trim((string) $db);
         }
         if (env('database.default.username') === null && ($user = env('DB_USERNAME') ?? env('DB_USER'))) {
-            $this->default['username'] = (string) $user;
+            $this->default['username'] = trim((string) $user);
         }
         if (env('database.default.password') === null && ($pass = env('DB_PASSWORD')) !== null) {
             $this->default['password'] = (string) $pass;
         }
 
-        if (env('DB_SSL') !== null && filter_var(env('DB_SSL'), FILTER_VALIDATE_BOOLEAN)) {
-            $sslCa = trim((string) env('DB_SSL_CA', ''));
-            if ($sslCa === '' && is_file('/etc/ssl/certs/ca-certificates.crt')) {
-                $sslCa = '/etc/ssl/certs/ca-certificates.crt';
-            }
+        $this->default['encrypt'] = self::resolveEncryptSetting(
+            (string) ($this->default['hostname'] ?? ''),
+            $this->default['encrypt'] ?? false,
+            env('DB_SSL'),
+            env('DB_SSL_CA'),
+            env('DB_SSL_VERIFY'),
+        );
+    }
 
-            $sslConfig = [
-                'ssl_verify' => env('DB_SSL_VERIFY') === null
-                    ? true
-                    : filter_var(env('DB_SSL_VERIFY'), FILTER_VALIDATE_BOOLEAN),
-            ];
-
-            if ($sslCa !== '') {
-                $sslConfig['ssl_ca'] = $sslCa;
-            }
-
-            $this->default['encrypt'] = $sslConfig;
+    /**
+     * Resolve MySQLi-compatible SSL/TLS configuration.
+     *
+     * CI4's MySQLi driver only enables MYSQLI_CLIENT_SSL when `encrypt` is an array.
+     * Automatically enables TLS for managed cloud MySQL hosts that prohibit plaintext
+     * connections unless DB_SSL is explicitly set to false.
+     *
+     * @param array<string, mixed>|bool $currentEncrypt
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function resolveEncryptSetting(
+        string $hostname,
+        array|bool $currentEncrypt,
+        mixed $dbSslEnv,
+        mixed $dbSslCaEnv,
+        mixed $dbSslVerifyEnv,
+        ?string $defaultCaPath = null,
+    ): array|bool {
+        if (is_bool($dbSslEnv)) {
+            $explicitSsl = $dbSslEnv;
+        } elseif ($dbSslEnv !== null && trim((string) $dbSslEnv) !== '') {
+            $explicitSsl = filter_var($dbSslEnv, FILTER_VALIDATE_BOOLEAN);
+        } else {
+            $explicitSsl = null;
         }
+
+        if ($explicitSsl === false) {
+            return false;
+        }
+
+        if (is_array($currentEncrypt) && $explicitSsl === null) {
+            return $currentEncrypt;
+        }
+
+        $sslCa          = trim((string) ($dbSslCaEnv ?? ''));
+        $normalizedHost = strtolower(trim($hostname));
+        $tlsHostSuffixes = [
+            '.tidbcloud.com',
+            '.aivencloud.com',
+            '.psdb.cloud',
+            '.mysql.database.azure.com',
+        ];
+
+        $requiresTlsHost = false;
+        foreach ($tlsHostSuffixes as $suffix) {
+            if (str_ends_with($normalizedHost, $suffix)) {
+                $requiresTlsHost = true;
+                break;
+            }
+        }
+
+        $shouldEnableSsl = ($explicitSsl === true)
+            || ($currentEncrypt === true)
+            || ($sslCa !== '')
+            || $requiresTlsHost;
+
+        if (! $shouldEnableSsl) {
+            return false;
+        }
+
+        if ($sslCa === '') {
+            if ($defaultCaPath !== null) {
+                $sslCa = trim($defaultCaPath);
+            } else {
+                foreach ([
+                    '/etc/ssl/certs/ca-certificates.crt',
+                    '/etc/pki/tls/certs/ca-bundle.crt',
+                    '/etc/ssl/cert.pem',
+                ] as $candidate) {
+                    if (is_file($candidate)) {
+                        $sslCa = $candidate;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (is_bool($dbSslVerifyEnv)) {
+            $sslVerify = $dbSslVerifyEnv;
+        } elseif ($dbSslVerifyEnv === null || trim((string) $dbSslVerifyEnv) === '') {
+            $sslVerify = true;
+        } else {
+            $sslVerify = filter_var($dbSslVerifyEnv, FILTER_VALIDATE_BOOLEAN);
+        }
+
+        $sslConfig = ['ssl_verify' => $sslVerify];
+        if ($sslCa !== '') {
+            $sslConfig['ssl_ca'] = $sslCa;
+        }
+
+        return $sslConfig;
     }
 }

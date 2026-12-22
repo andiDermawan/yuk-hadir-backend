@@ -56,8 +56,11 @@ class Exceptions extends BaseConfig
      *
      * @var list<string>
      */
+    // Note: bare 'password' is intentionally omitted because CI4 4.7's
+    // BaseExceptionHandler::maskData() crashes when attempting to overwrite
+    // protected BaseConnection::$password (which MySQLi\Connection already scrubs
+    // from exception messages).
     public array $sensitiveDataInTrace = [
-        'password',
         'password_hash',
         'current_password',
         'new_password',
