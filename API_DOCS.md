@@ -12,7 +12,7 @@ Referensi teknis resmi **YUKHADIR! Backend REST API** yang disusun langsung dari
 
 ## 1. Cara Menggunakan Swagger UI
 
-1. Buka `/docs` di browser (mis. `http://localhost:8080/docs` atau `https://<service>.onrender.com/docs`).
+1. Buka `/docs` di browser (mis. `http://localhost:8080/docs` atau `https://yuk-hadir-backend.onrender.com/docs`).
 2. Pastikan dropdown **Servers** memilih `/` (*Current Server*).
 3. Panggil `POST /api/v1/auth/login` (atau `POST /api/auth/login` untuk akun `admin`) melalui **Try it out → Execute**, lalu salin nilai `access_token`.
 4. Klik tombol **Authorize** di kanan atas → masukkan nilai `access_token` saja (tanpa awalan `Bearer `) pada skema **`BearerAuth`** → klik **Authorize**.
