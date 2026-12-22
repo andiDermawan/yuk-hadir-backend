@@ -44,21 +44,42 @@ class AuthController extends ApiBaseController
         $now   = ServerTime::now();
         $nowDb = ServerTime::toDb($now);
 
-        $deviceModel  = new UserDeviceModel();
-        $boundDevice  = null;
+        $deviceName  = mb_substr($deviceName, 0, 150);
+        $deviceModel = new UserDeviceModel();
+        $boundDevice = null;
 
-        if ($user['role'] === 'student') {
-            if ($deviceId === '') {
-                return $this->failResponse(
-                    'ID perangkat wajib dikirim untuk login mahasiswa.',
-                    422,
-                    'DEVICE_ID_REQUIRED'
-                );
-            }
+        if ($user['role'] === 'student' && $deviceId === '') {
+            return $this->failResponse(
+                'ID perangkat wajib dikirim untuk login mahasiswa.',
+                422,
+                'DEVICE_ID_REQUIRED'
+            );
+        }
 
-            $db = db_connect();
-            $db->transBegin();
-            try {
+        if ($deviceId !== '' && strlen($deviceId) > 128) {
+            return $this->failResponse(
+                'ID perangkat terlalu panjang (maksimal 128 karakter).',
+                422,
+                'VALIDATION_ERROR'
+            );
+        }
+
+        $jwtService = new JwtService();
+        $jti        = bin2hex(random_bytes(16));
+        $ttl        = $jwtService->getTtl();
+        $expiresAt  = ServerTime::toDb($now->addSeconds($ttl));
+
+        $token = $jwtService->encode([
+            'sub'       => (int) $user['id'],
+            'role'      => $user['role'],
+            'jti'       => $jti,
+            'device_id' => $deviceId !== '' ? $deviceId : null,
+        ], $ttl);
+
+        $db = db_connect();
+        $db->transBegin();
+        try {
+            if ($user['role'] === 'student') {
                 // Serialize concurrent logins for this student row
                 $db->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [(int) $user['id']]);
 
@@ -103,44 +124,82 @@ class AuthController extends ApiBaseController
                         'created_at'  => $nowDb,
                         'updated_at'  => $nowDb,
                     ]);
+                    if ($newDeviceId === false) {
+                        $dbError = $db->error();
+                        $db->transRollback();
+                        log_message('error', 'AuthController::login failed to persist device binding for user_id={userId}: [{code}] {message}', [
+                            'userId'  => (int) $user['id'],
+                            'code'    => $dbError['code'] ?? 0,
+                            'message' => $dbError['message'] ?? 'unknown',
+                        ]);
+                        return $this->failResponse('Gagal menyimpan sesi login di server. Silakan coba lagi.', 500, 'SESSION_PERSIST_FAILED');
+                    }
                     $boundDevice = $deviceModel->find($newDeviceId);
+                    if (! $boundDevice) {
+                        $dbError = $db->error();
+                        $db->transRollback();
+                        log_message('error', 'AuthController::login failed to reload device binding for user_id={userId}: [{code}] {message}', [
+                            'userId'  => (int) $user['id'],
+                            'code'    => $dbError['code'] ?? 0,
+                            'message' => $dbError['message'] ?? 'unknown',
+                        ]);
+                        return $this->failResponse('Gagal menyimpan sesi login di server. Silakan coba lagi.', 500, 'SESSION_PERSIST_FAILED');
+                    }
                 } else {
                     if ($deviceName !== '' && $userActiveDevice['device_name'] !== $deviceName) {
-                        $deviceModel->update((int) $userActiveDevice['id'], [
+                        $deviceUpdated = $deviceModel->update((int) $userActiveDevice['id'], [
                             'device_name' => $deviceName,
                             'updated_at'  => $nowDb,
                         ]);
+                        if ($deviceUpdated === false) {
+                            $dbError = $db->error();
+                            $db->transRollback();
+                            log_message('error', 'AuthController::login failed to update device name for user_id={userId}: [{code}] {message}', [
+                                'userId'  => (int) $user['id'],
+                                'code'    => $dbError['code'] ?? 0,
+                                'message' => $dbError['message'] ?? 'unknown',
+                            ]);
+                            return $this->failResponse('Gagal menyimpan sesi login di server. Silakan coba lagi.', 500, 'SESSION_PERSIST_FAILED');
+                        }
                         $userActiveDevice['device_name'] = $deviceName;
                     }
                     $boundDevice = $userActiveDevice;
                 }
-
-                $db->transCommit();
-            } catch (\Throwable $e) {
-                $db->transRollback();
-                throw $e;
             }
+
+            $tokenSaved = $db->table('personal_access_tokens')->insert([
+                'user_id'    => (int) $user['id'],
+                'token_jti'  => $jti,
+                'device_id'  => $deviceId !== '' ? $deviceId : null,
+                'expires_at' => $expiresAt,
+                'created_at' => $nowDb,
+            ]);
+
+            if ($tokenSaved === false || $db->transStatus() === false) {
+                $dbError = $db->error();
+                $db->transRollback();
+                log_message('error', 'AuthController::login failed to persist session for user_id={userId}: [{code}] {message}', [
+                    'userId'  => (int) $user['id'],
+                    'code'    => $dbError['code'] ?? 0,
+                    'message' => $dbError['message'] ?? 'unknown',
+                ]);
+                return $this->failResponse('Gagal menyimpan sesi login di server. Silakan coba lagi.', 500, 'SESSION_PERSIST_FAILED');
+            }
+
+            if (! $db->transCommit()) {
+                $dbError = $db->error();
+                $db->transRollback();
+                log_message('error', 'AuthController::login failed to commit session for user_id={userId}: [{code}] {message}', [
+                    'userId'  => (int) $user['id'],
+                    'code'    => $dbError['code'] ?? 0,
+                    'message' => $dbError['message'] ?? 'unknown',
+                ]);
+                return $this->failResponse('Gagal menyimpan sesi login di server. Silakan coba lagi.', 500, 'SESSION_PERSIST_FAILED');
+            }
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            throw $e;
         }
-
-        $jwtService = new JwtService();
-        $jti        = bin2hex(random_bytes(16));
-        $ttl        = $jwtService->getTtl();
-        $expiresAt  = ServerTime::toDb($now->addSeconds($ttl));
-
-        $token = $jwtService->encode([
-            'sub'       => (int) $user['id'],
-            'role'      => $user['role'],
-            'jti'       => $jti,
-            'device_id' => $deviceId !== '' ? $deviceId : null,
-        ], $ttl);
-
-        (new PersonalAccessTokenModel())->insert([
-            'user_id'    => (int) $user['id'],
-            'token_jti'  => $jti,
-            'device_id'  => $deviceId !== '' ? $deviceId : null,
-            'expires_at' => $expiresAt,
-            'created_at' => $nowDb,
-        ]);
 
         $faceProfile = (new FaceProfileModel())->where('user_id', (int) $user['id'])->first();
 

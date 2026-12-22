@@ -143,7 +143,29 @@ class UserManagementController extends AdminBaseController
                 'created_at'   => $nowDb,
             ]);
 
-            $db->transCommit();
+            if ($db->transStatus() === false) {
+                $dbError = $db->error();
+                $db->transRollback();
+                log_message('error', 'UserManagementController::resetDevice failed for user_id={userId}: [{code}] {message}', [
+                    'userId'  => $userId,
+                    'code'    => $dbError['code'] ?? 0,
+                    'message' => $dbError['message'] ?? 'unknown',
+                ]);
+
+                return redirect()->back()->with('error', 'Gagal mereset perangkat karena kesalahan database. Silakan coba lagi.');
+            }
+
+            if (! $db->transCommit()) {
+                $dbError = $db->error();
+                $db->transRollback();
+                log_message('error', 'UserManagementController::resetDevice commit failed for user_id={userId}: [{code}] {message}', [
+                    'userId'  => $userId,
+                    'code'    => $dbError['code'] ?? 0,
+                    'message' => $dbError['message'] ?? 'unknown',
+                ]);
+
+                return redirect()->back()->with('error', 'Gagal mereset perangkat karena kesalahan database. Silakan coba lagi.');
+            }
         } catch (\Throwable $e) {
             $db->transRollback();
             throw $e;

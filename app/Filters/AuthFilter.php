@@ -54,12 +54,15 @@ class AuthFilter implements FilterInterface
             ->where('user_id', $userId)
             ->first();
 
-        if (! $tokenRow || $tokenRow['revoked_at'] !== null) {
-            return $this->unauthorized('Token telah dicabut. Silakan masuk kembali.', 'TOKEN_REVOKED');
-        }
+        $tokenError = self::classifyTokenRow($tokenRow, $nowDb);
+        if ($tokenError !== null) {
+            if ($tokenRow === null) {
+                log_message('warning', 'AuthFilter: token_jti not found in personal_access_tokens for user_id={userId}', [
+                    'userId' => $userId,
+                ]);
+            }
 
-        if ($tokenRow['expires_at'] < $nowDb) {
-            return $this->unauthorized('Sesi login telah berakhir.', 'TOKEN_EXPIRED');
+            return $this->unauthorized($tokenError['message'], $tokenError['code']);
         }
 
         $userModel = new UserModel();
@@ -109,6 +112,39 @@ class AuthFilter implements FilterInterface
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
     {
+        return null;
+    }
+
+    /**
+     * Classify DB token lookup state.
+     *
+     * @param array<string, mixed>|null $tokenRow
+     *
+     * @return array{code: string, message: string}|null Null when token row is valid.
+     */
+    public static function classifyTokenRow(?array $tokenRow, string $nowDb): ?array
+    {
+        if ($tokenRow === null) {
+            return [
+                'code'    => 'TOKEN_INVALID',
+                'message' => 'Sesi login tidak ditemukan di server. Silakan masuk kembali.',
+            ];
+        }
+
+        if ($tokenRow['revoked_at'] !== null && $tokenRow['revoked_at'] !== '') {
+            return [
+                'code'    => 'TOKEN_REVOKED',
+                'message' => 'Token telah dicabut. Silakan masuk kembali.',
+            ];
+        }
+
+        if ((string) ($tokenRow['expires_at'] ?? '') < $nowDb) {
+            return [
+                'code'    => 'TOKEN_EXPIRED',
+                'message' => 'Sesi login telah berakhir.',
+            ];
+        }
+
         return null;
     }
 

@@ -56,7 +56,29 @@ class AdminController extends ApiBaseController
                 'created_at'   => $nowDb,
             ]);
 
-            $db->transCommit();
+            if ($db->transStatus() === false) {
+                $dbError = $db->error();
+                $db->transRollback();
+                log_message('error', 'AdminController::resetDevice failed for user_id={userId}: [{code}] {message}', [
+                    'userId'  => $userId,
+                    'code'    => $dbError['code'] ?? 0,
+                    'message' => $dbError['message'] ?? 'unknown',
+                ]);
+
+                return $this->failResponse('Gagal mereset perangkat karena kesalahan database. Silakan coba lagi.', 500, 'DEVICE_RESET_FAILED');
+            }
+
+            if (! $db->transCommit()) {
+                $dbError = $db->error();
+                $db->transRollback();
+                log_message('error', 'AdminController::resetDevice commit failed for user_id={userId}: [{code}] {message}', [
+                    'userId'  => $userId,
+                    'code'    => $dbError['code'] ?? 0,
+                    'message' => $dbError['message'] ?? 'unknown',
+                ]);
+
+                return $this->failResponse('Gagal mereset perangkat karena kesalahan database. Silakan coba lagi.', 500, 'DEVICE_RESET_FAILED');
+            }
         } catch (\Throwable $e) {
             $db->transRollback();
             throw $e;
